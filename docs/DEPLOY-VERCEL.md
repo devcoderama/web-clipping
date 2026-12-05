@@ -31,7 +31,7 @@ Harus `true`. Kalau `false`:
 2. Buka URL Vercel → pilih file → model `tiny` → jumlah klip 3 → layout `center-crop` → “Proses di browser”.
 3. Tunggu: download WASM + model pertama kali (75 MB+) bisa 1–2 menit, tergantung internet. Setelah itu ke-cache.
 4. Klip muncul → cek QA (termasuk loudness, bila loudnorm aktif) → preview → Download .mp4 + .srt.
-5. Tes tambahan (opsional): layout `split-dua` di video 2 orang; impor URL YouTube (Editing tools → yt-dlp) buat dapetin perintah download; upload 1 klip ke YouTube (butuh Client ID dulu — lihat `docs/UPLOAD-YOUTUBE.md`).
+5. Tes tambahan (opsional): layout `split-dua` di video 2 orang; impor URL YouTube (Langkah 1 → Dari YouTube) buat dapetin perintah download.
 
 Kalau gagal, cek:
 - Console browser (error WASM / model / memori).
@@ -65,7 +65,7 @@ Tidak ada migrasi database, tidak ada restart worker, tidak ada Docker.
 - Video panjang / besar lambat dan rawan crash tab.
 - URL YouTube tidak bisa di-download langsung dari browser — yang ada impor URL (info video + perintah yt-dlp). Heatmap yang ada adalah heatmap energi lokal, bukan heatmap YouTube.
 - Model `small` tidak direkomendasikan di browser.
-- Auto-upload YouTube butuh OAuth Client ID sendiri + kena kuota API (~6 upload/hari di kuota default). IG/TikTok tetap manual.
+- IG/TikTok tetap manual.
 - Tutup tab = proses berhenti, klip yang belum di-download hilang.
 
 ## 7. Masalah install: postinstall `onnxruntime-node` gagal 404 (dan solusinya)

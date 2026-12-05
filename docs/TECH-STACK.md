@@ -14,7 +14,6 @@ Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VP
 | Heatmap | `heatmap.ts` (bucket energi dari WAV lokal) | Heatmap YouTube (tidak bisa di browser) | Visual momen panas, tanpa fetch ke YouTube |
 | Layout + tracking | MediaPipe `@mediapipe/tasks-vision` 1.3.0 (BlazeFace) | — | Deteksi wajah WASM di browser |
 | Loudnorm | Filter `loudnorm` ffmpeg.wasm, two-pass | — | -14 LUFS, `alimiter level=false` |
-| Upload YouTube | Google Identity Services + YouTube Data API v3 | — | OAuth + resumable upload dari browser |
 | Caption | SRT → ASS (PlayRes 1080x1920) | SRT biasa | Preset sama dengan skill `whisper-subtitles` |
 | Storage / DB | **Tidak ada** (Blob + OPFS saja) | SQLite (VPS arsip) | Tutup tab = data hilang |
 | Auth | **Tidak ada** (kecuali OAuth YouTube milik user) | Single password (VPS arsip) | Jangan share URL kalau mau privat |
@@ -54,12 +53,6 @@ Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VP
 - `detectFacecamGeometry`: 12 sample di 180 dtk pertama; heuristik facecam (kecil <25% frame, muncul ≥60% sample, stabil, di sudut/bawah). `trackSpeakerPaths`: sample tiap 0,5 dtk per klip, cluster kiri/kanan, EMA 0.05 + dead zone 25 px + pan-cap, ekspresi ffmpeg `between(t,a,b)*x`.
 - Gagal (offline / tidak ada wajah) → return `null` → fallback layout statis. Tidak pernah throw.
 
-### Upload YouTube — GIS + YouTube Data API v3 (youtubeUpload.ts)
-- Google Identity Services di-load dari `accounts.google.com/gsi/client` (hanya saat user mau menghubungkan).
-- OAuth token client, scope `https://www.googleapis.com/auth/youtube.upload` saja. Client ID dibuat user di Google Cloud (gratis) → disimpan di localStorage (`webclipping.youtube.clientId`). Access token HANYA di memori.
-- Resumable upload: POST session (`uploadType=resumable&part=snippet,status`) → PUT chunk 8 MB (`Content-Range`) → 308 lanjut / 200-201 selesai → `https://www.youtube.com/shorts/<id>`. Default privasi Private.
-- Kuota default YouTube Data API 10.000 unit/hari (±1.600 unit/upload → ~6 upload/hari). Detail setup: `docs/UPLOAD-YOUTUBE.md`.
-
 ### clip-agent-skills — peran di versi browser
 Repo: https://github.com/devcoderama/clip-agent-skills — v3.0.1, MIT.
 - **Referensi aturan saja**, bukan kode yang dijalankan. Aturan momen, caption ASS, encoding (CRF 18, AAC 384 kbps, -14 LUFS target), dan QA diambil dari skill `youtube-clipping`, `clip-production`, `whisper-subtitles`, `ffmpeg-cut-export`, `clip-qa-gate`, `editing-advanced`.
@@ -74,7 +67,7 @@ Repo: https://github.com/devcoderama/clip-agent-skills — v3.0.1, MIT.
 - **VPS / Docker / Next.js server / Prisma / SQLite:** versi arsip, bukan versi aktif.
 - **LLM / OpenAI / Gemini:** momen dipilih aturan JS.
 - **Pembayaran:** pemakaian pribadi.
-- **Download video YouTube langsung / heatmap YouTube / auto-post IG-TikTok:** tidak bisa murni browser-only (CORS / butuh server). Yang ada: impor URL (oEmbed + yt-dlp), heatmap energi lokal, upload YouTube saja.
+- **Download video YouTube langsung / heatmap YouTube / auto-post IG-TikTok:** tidak bisa murni browser-only (CORS / butuh server). Yang ada: impor URL (oEmbed + yt-dlp) dan heatmap energi lokal.
 - **GPU:** tidak ada — semua CPU browser.
 
 ## Versi yang dipakai

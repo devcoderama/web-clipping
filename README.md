@@ -6,7 +6,7 @@ Web clipping ala OpusClip buat **pemakaian pribadi** — potong video jadi short
 
 **Tanpa pembayaran, tanpa LLM / AI berbayar, tanpa kredit.** Tidak ada OpenAI, Gemini, Midtrans, atau Stripe di repo ini.
 
-> Status: **v0.3 (Vercel static/WASM)** — `apps/browser/` (Vite + React + ffmpeg.wasm + Whisper di browser) + loudnorm -14 LUFS, heatmap energi lokal, layout split-dua / facecam-v3 + tracking pembicara (MediaPipe), impor URL YouTube, dan auto-upload YouTube. Build **terverifikasi lolos** di VM ini (5 Des 2026): `npm install` (berkat `.npmrc`, lihat bawah) + `npm run build` (tsc + vite) hijau.
+> Status: **v0.3 (Vercel static/WASM)** — `apps/browser/` (Vite + React + ffmpeg.wasm + Whisper di browser) + loudnorm -14 LUFS, heatmap energi lokal, layout split-dua / facecam-v3 + tracking pembicara (MediaPipe), impor URL YouTube. Build **terverifikasi lolos** di VM ini (5 Des 2026): `npm install` (berkat `.npmrc`, lihat bawah) + `npm run build` (tsc + vite) hijau.
 >
 > Versi VPS (Next.js + worker Python + SQLite + Docker) sudah **dihapus dari repo** 2026-12-05 biar fokus ke Vercel: `apps/web/`, `apps/worker/`, `docs/SETUP-VPS.md`, `nginx/`, `docker-compose.yml`, `Dockerfile` web/worker, `.env.example`. Kalau suatu saat mau balik ke VPS, kodenya masih bisa diambil dari riwayat git (commit sebelum penghapusan).
 
@@ -23,7 +23,6 @@ Web clipping ala OpusClip buat **pemakaian pribadi** — potong video jadi short
 - Auto-caption SRT/ASS dari transkrip (per segmen) atau karaoke word-level
 - **5 editing tools** (detail di [`docs/EDITING-TOOLS.md`](docs/EDITING-TOOLS.md)): Remotion (title card / lower-third / outro, overlay PNG via Canvas), HyperFrames (lower-third / punch title / subscribe CTA, overlay PNG via Canvas), FFmpeg (preset export TikTok / Shorts / Reels), Whisper (subtitle), yt-dlp (generator perintah buat download referensi di laptop — yt-dlp sendiri tidak bisa jalan di browser)
 - **Impor URL YouTube** — tempel URL (watch / youtu.be / shorts / live) → app ambil info video (judul, author, thumbnail via oEmbed) + bikinkan perintah yt-dlp yang siap copy-paste. Download videonya di laptop, lalu drag-drop file hasilnya ke app. (Download video YouTube langsung dari browser TIDAK BISA — CORS + YouTube memblokir.)
-- **Auto-upload YouTube** — hubungkan akun Google (OAuth di browser, Client ID disimpan di localStorage saja) lalu upload klip langsung ke YouTube Data API dari browser (resumable upload, progress tampil). Default privasi Private — review dulu di Studio baru ubah ke Public. Setup Client ID: [`docs/UPLOAD-YOUTUBE.md`](docs/UPLOAD-YOUTUBE.md).
 - QA gate: durasi 8–180 dtk, caption tidak kosong, file hasil tidak kosong, **loudness -14 LUFS ±2 + true peak ≤ -1.0 dBTP** (bila loudnorm aktif)
 - Preview + download klip (.mp4) + SRT ke laptop. Tutup tab = data hilang dari browser
 
@@ -40,7 +39,6 @@ Bukan fitur: multi-user, pembayaran, auto-post Instagram/TikTok (butuh server + 
 | Heatmap | `src/lib/heatmap.ts` (bucket energi dari WAV lokal) | Visual momen panas tanpa fetch ke YouTube |
 | Layout + tracking | MediaPipe `@mediapipe/tasks-vision` 1.3.0 (BlazeFace, WASM) + `src/lib/layouts.ts` / `tracking.ts` | Deteksi wajah di browser buat facecam-v3 + reframe pembicara |
 | Loudnorm | Filter `loudnorm` ffmpeg.wasm, two-pass (`src/lib/loudnorm.ts`) | -14 LUFS, TP ≤ -1.0, alimiter `level=false` |
-| Upload YouTube | Google Identity Services (GIS) + YouTube Data API v3 (resumable upload) | OAuth + upload langsung dari browser, tanpa server |
 | Caption | SRT → ASS (PlayRes 1080x1920, Montserrat ExtraBold) | Sama presetnya dengan skill `whisper-subtitles` |
 | Hosting | Vercel (static, CDN) | Cuma nyimpen + nyajiin kode. Tidak ada function, database, atau storage video |
 | Header wajib | COOP/COEP di `apps/browser/vercel.json` | Syarat `SharedArrayBuffer` buat ffmpeg.wasm multithread |
@@ -61,9 +59,8 @@ Browser kamu (Chrome desktop disarankan)
   │  4. ffmpeg.wasm → potong + layout (center-crop / split-dua / facecam-v3)
   │     + bakar caption ASS → loudnorm -14 LUFS (two-pass)
   │  5. QA gate (termasuk loudness) → PASS → download .mp4 + .srt
-  │     atau upload langsung ke YouTube (GIS OAuth)
   ▼
-Laptop kamu (hasil klip) / YouTube (bila di-upload)
+Laptop kamu (hasil klip)
 ```
 
 Tidak ada panah ke server lain. Tidak ada database. Alur lengkap ada di [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -96,18 +93,16 @@ web-clipping/
 │   ├── TECH-STACK.md           # teknologi browser/WASM
 │   ├── DEPLOY-VERCEL.md        # deploy ke Vercel + COOP/COEP + batasan + solusi onnxruntime
 │   ├── BROWSER-ONLY.md         # model browser-only: Vercel = code saja, data ke browser
-│   ├── UPLOAD-YOUTUBE.md       # setup Google Cloud buat auto-upload YouTube
 │   ├── EDITING-TOOLS.md        # 5 editing tools (Remotion, HyperFrames, FFmpeg, Whisper, yt-dlp)
 │   ├── CLIP-AGENT-SKILLS.md    # referensi aturan dari skill repo
 ├── apps/browser/               # SATU-SATUNYA app: Vite + React + ffmpeg.wasm + Whisper
 │   ├── .npmrc                  # ignore-scripts=true (atasi postinstall onnxruntime-node)
 │   ├── vercel.json             # header COOP/COEP
 │   ├── package.json
-│   ├── src/components/         # EditingTools.tsx, HeatmapStrip.tsx, YouTubeImport.tsx,
-│   │                           # YouTubeSettings.tsx, YouTubeUploadButton.tsx
+│   ├── src/components/         # EditingTools.tsx, HeatmapStrip.tsx, YouTubeImport.tsx
 │   └── src/lib/                # ffmpeg, whisper, subtitles, findMoments, pipeline, qa,
 │                               # editingTools, remotion, hyperframes, exportPresets, references,
-│                               # loudnorm, heatmap, layouts, youtube, youtubeUpload, tracking
+│                               # loudnorm, heatmap, layouts, youtube, tracking
 └── vendor/clip-agent-skills/   # submodule (referensi aturan saja)
 ```
 Dihapus (tidak butuh di Vercel): `apps/web/`, `apps/worker/`, `docs/SETUP-VPS.md`, `nginx/`, `docker-compose.yml`, `Dockerfile` web/worker, `.env.example`.
@@ -130,12 +125,12 @@ Total: **$0**. Yang dibayar cuma listrik + laptop lo sendiri.
 - Safari iOS: WASM multithread + penyimpanan browser terbatas, hasil bisa beda dari Chrome desktop.
 - URL YouTube tidak bisa di-download langsung dari browser (CORS + YouTube memblokir) — yang ada impor URL: info video + perintah yt-dlp. Heatmap yang ada adalah heatmap energi lokal, bukan heatmap "most replayed" YouTube. Timestamp kata karaoke diinterpolasi, bukan word-level Whisper sungguhan. Render video penuh Remotion / HyperFrames butuh server — di browser cuma overlay PNG-nya.
 - Layout facecam-v3 + tracking pembicara butuh deteksi wajah (MediaPipe, download model ~230 KB sekali). Bila deteksi gagal / tidak ada wajah, fallback ke layout statis — klip tetap jadi.
-- Auto-upload YouTube butuh OAuth Client ID sendiri (gratis, lihat `docs/UPLOAD-YOUTUBE.md`) dan kena kuota YouTube Data API (~6 upload/hari di kuota default). IG/TikTok tetap manual.
+- IG/TikTok tetap manual.
 
 ## Roadmap (pribadi, browser)
 
 - **v0.2 — MVP browser:** file lokal, Whisper tiny/base, findMoments, render, QA, download + 5 editing tools (Remotion/HyperFrames overlay, preset export, karaoke, generator yt-dlp). Selesai.
-- **v0.3 — Kualitas + layout + upload (SELESAI 5 Des 2026):** loudnorm -14 LUFS two-pass + ukur loudness di QA, heatmap energi lokal, layout split-dua + facecam-v3 + reframe ngikutin pembicara (MediaPipe), impor URL YouTube (oEmbed + yt-dlp), auto-upload YouTube (GIS OAuth, default Private).
+- **v0.3 — Kualitas + layout (SELESAI 5 Des 2026):** loudnorm -14 LUFS two-pass + ukur loudness di QA, heatmap energi lokal, layout split-dua + facecam-v3 + reframe ngikutin pembicara (MediaPipe), impor URL YouTube (oEmbed + yt-dlp).
 - **v0.4 — Nyaman:** pilihan rasio, edit klip (trim, ganti judul), re-render satu klip, preset style, simpan project ke OPFS (tetap lokal, tanpa server).
 
 Yang tidak akan ada: pembayaran, kredit, multi-user, LLM berbayar, upload ke server.

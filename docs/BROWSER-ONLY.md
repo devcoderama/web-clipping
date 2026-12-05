@@ -26,7 +26,6 @@ Satu-satunya yang dihitung Vercel adalah bandwidth download code (dan itu kecil 
 | Core ffmpeg.wasm | jsDelivr CDN (`@ffmpeg/core-mt@0.12.10`) | ~31 MB wasm (gzip ~5 MB, file `ort-wasm-simd-threaded`) — plus core JS | Cache browser |
 | Model Whisper | Hugging Face Hub (`onnx-community/whisper-tiny` / `whisper-base`) | tiny 75 MB / base 150 MB | IndexedDB / Cache Storage (Transformers.js) |
 | Runtime + model MediaPipe | jsDelivr (`@mediapipe/tasks-vision@1.3.0/wasm`) + Google Storage (model BlazeFace `blaze_face_short_range.tflite`) | wasm runtime + model ~230 KB | Cache browser |
-| Google Identity Services (GIS) | `accounts.google.com/gsi/client` | Kecil (script) | Hanya di-load bila user mau upload ke YouTube |
 
 **Tidak ada satu pun dari data di atas yang menyentuh server kita** — semuanya CDN publik, dan semuanya di-cache setelah download pertama, jadi pemakaian berikutnya jauh lebih ringan.
 
@@ -42,9 +41,6 @@ Satu-satunya yang dihitung Vercel adalah bandwidth download code (dan itu kecil 
 | Render klip (potong/crop/caption) | Browser (ffmpeg.wasm) | `ffmpeg.ts`, `layouts.ts` |
 | Loudnorm -14 LUFS (two-pass) | Browser (ffmpeg.wasm) | `loudnorm.ts` |
 | Deteksi wajah + tracking pembicara | Browser (MediaPipe BlazeFace, WASM) | `tracking.ts` |
-| Upload ke YouTube | Browser → Google API langsung (fetch, resumable upload) | `youtubeUpload.ts` |
-| Simpan Client ID YouTube | Browser (localStorage) | `youtubeUpload.ts` |
-| Simpan access token YouTube | Browser (memori saja, hilang saat tab ditutup) | `youtubeUpload.ts` |
 
 Tidak ada satu pun proses di atas yang memanggil server kita — karena server kita tidak ada.
 
@@ -53,12 +49,12 @@ Tidak ada satu pun proses di atas yang memanggil server kita — karena server k
 **Yang didapat:**
 - Gratis total (Vercel free tier cukup; tidak ada tagihan server/AI).
 - Privasi: video tidak pernah keluar dari laptop.
-- Tidak ada akun, tidak ada login (kecuali OAuth Google bila mau upload ke YouTube — itu login ke Google, bukan ke kita).
+- Tidak ada akun, tidak ada login.
 
 **Yang tidak bisa (karena browser-only):**
 - **Download video YouTube langsung dari browser — TIDAK BISA.** YouTube memblokir CORS + akses file langsung. Yang bisa: tempel URL → app ambil info video (oEmbed) + bikinkan perintah `yt-dlp` buat dijalankan di laptop → file hasil download di-drop ke app. Lihat `youtube.ts` + `YouTubeImport.tsx`.
 - **Heatmap "most replayed" YouTube — TIDAK BISA.** Data itu cuma ada di API internal YouTube (butuh yt-dlp/server). Yang bisa: heatmap energi lokal dari audio video itu sendiri (`heatmap.ts`).
-- **Auto-post Instagram / TikTok — TIDAK BISA (murni browser-only).** IG Graph API butuh URL video publik + token server-side; TikTok Content Posting API butuh client secret di server. Keduanya butuh server — jadi posting IG/TikTok tetap manual (download klip, posting dari HP). YouTube BISA auto-upload dari browser (GIS OAuth + YouTube Data API, lihat `docs/UPLOAD-YOUTUBE.md`).
+- **Auto-post Instagram / TikTok — TIDAK BISA (murni browser-only).** IG Graph API butuh URL video publik + token server-side; TikTok Content Posting API butuh client secret di server. Keduanya butuh server — jadi posting IG/TikTok tetap manual (download klip, posting dari HP).
 - **Video panjang/besar lambat** — batas RAM + CPU browser, bukan bug. Video >30 menit / >1–2 GB rawan crash tab.
 - **Load pertama berat** — download WASM + model Whisper (75–150 MB) dulu, baru bisa mulai. Setelah itu ke-cache.
 - **Tutup tab = data hilang** — tidak ada resume, tidak ada simpan project antar sesi (rencana v0.4: OPFS, tetap lokal).

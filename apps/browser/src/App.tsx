@@ -23,8 +23,6 @@ import { RENDER_LAYOUTS, type RenderLayout } from "./lib/layouts";
 import EditingTools from "./components/EditingTools";
 import HeatmapStrip from "./components/HeatmapStrip";
 import YouTubeImport from "./components/YouTubeImport";
-import YouTubeSettings from "./components/YouTubeSettings";
-import YouTubeUploadButton from "./components/YouTubeUploadButton";
 import type { ClipResult, JobState } from "./lib/types";
 import type { WhisperModelId } from "./lib/whisper";
 
@@ -50,7 +48,6 @@ export default function App() {
   const [layout, setLayout] = useState<RenderLayout>("center-crop");
   const [job, setJob] = useState<JobState>(INITIAL_JOB);
   const [clips, setClips] = useState<ClipResult[]>([]);
-  const [youtubeConnected, setYoutubeConnected] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -278,7 +275,6 @@ export default function App() {
             </section>
 
             <EditingTools value={editing} onChange={setEditing} />
-            <YouTubeSettings onStatusChange={setYoutubeConnected} />
           </div>
 
           <div className="col col-right">
@@ -378,7 +374,6 @@ export default function App() {
                             >
                               <FontAwesomeIcon icon={faClosedCaptioning} /> SRT
                             </a>
-                            <YouTubeUploadButton clip={c} connected={youtubeConnected} />
                           </div>
                         </div>
                       </article>
