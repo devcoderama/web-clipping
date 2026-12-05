@@ -1,26 +1,23 @@
-# Setup VPS dari nol sampai HTTPS
+# Setup VPS dari nol sampai HTTPS (pemakaian pribadi)
 
-Target: Ubuntu 24.04 LTS, satu VPS, domain sudah diarahkan (DNS A) ke IP VPS.
+Target: Ubuntu 24.04 LTS, satu VPS. Domain opsional — buat pribadi, akses lewat IP + Tailscale / SSH tunnel juga boleh.
 
 ## 0. Spesifikasi yang disarankan
 
-**MVP (cukup):**
+**Cukup:**
 - 4 vCPU, 8 GB RAM, 100 GB NVMe SSD
 - Contoh: Hetzner CX31 (~€11/bulan), Contabo Cloud VPS S (~$8/bulan)
 
-**Nyaman (kalau budget ada):**
-- 8 vCPU, 16 GB RAM, 200 GB NVMe
-- Whisper `small` di CPU akan terasa lebih cepat.
+**Nyaman:**
+- 8 vCPU, 16 GB RAM, 200 GB NVMe — Whisper `small` di CPU lebih cepat.
 
-**Tidak wajib di awal:** GPU. Tambah nanti kalau antrean transkrip menumpuk.
+**Tidak perlu:** GPU, Postgres, Redis, MinIO, API key AI berbayar.
 
 ## 1. Persiapan awal (SSH)
 
 ```bash
 ssh root@IP-VPS
 apt update && apt upgrade -y
-
-# User baru (jangan pakai root buat jalanin app)
 adduser deploy
 usermod -aG sudo deploy
 su - deploy
@@ -36,7 +33,7 @@ sudo ufw enable
 sudo ufw status
 ```
 
-Hanya 22, 80, 443 yang dibuka. Port 3000 (web), 5432 (Postgres), 6379 (Redis), 9000/9001 (MinIO) **tidak** dibuka — hanya diakses dari dalam Docker network.
+Hanya 22, 80, 443 yang dibuka. Port 3000 tidak dibuka — hanya lewat Nginx.
 
 ## 3. Install Docker
 
@@ -48,27 +45,42 @@ docker --version
 docker compose version
 ```
 
-## 4. Clone repo + isi .env
+## 4. Clone repo + submodule skill + isi config
 
 ```bash
 cd ~
 git clone https://github.com/devcoderama/web-clipping.git
 cd web-clipping
+git submodule update --init --recursive
+
 cp .env.example .env
-nano .env
+nano .env   # isi ADMIN_PASSWORD saja (wajib)
+
+cp vendor/clip-agent-skills/config.example.yaml config.yaml
+nano config.yaml   # style default, whisper_model: small, dst.
 ```
 
-Yang wajib diisi di `.env`:
-- `POSTGRES_PASSWORD` — password random yang kuat
-- `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` — min. 8 karakter
-- `AUTH_SECRET` — generate dengan `openssl rand -base64 32`
-- `AI_PROVIDER=openai` + `OPENAI_API_KEY=sk-...` (atau `gemini` + `GEMINI_API_KEY`)
-- `NEXTAUTH_URL=https://domain-kamu` (ganti domain)
-- `TRANSCRIBE_PROVIDER=local` (awal) atau `openai`
+Jangan pernah commit `.env` dan `config.yaml`.
 
-Jangan pernah commit `.env` ke GitHub.
+## 5. Tes script dulu (tanpa web)
 
-## 5. Jalankan semua service
+Sebelum nyalain web, pastikan script skill jalan di VPS:
+
+```bash
+# Cek tool
+ffmpeg -version | head -1
+yt-dlp --version
+python3 -c "import faster_whisper; print('faster-whisper ok')"
+
+# Tes 1 klip (contoh dari skill repo)
+python3 vendor/clip-agent-skills/skills/clip-production/scripts/clipkit.py \
+  --moments moments.json --url "https://www.youtube.com/watch?v=XXXX" \
+  --out-dir work/klip-01 --style gaming-hype --platform auto
+```
+
+Kalau clipkit jalan, web-nya tinggal membungkus perintah yang sama.
+
+## 6. Jalankan semua service
 
 ```bash
 docker compose up -d --build
@@ -76,78 +88,74 @@ docker compose ps
 docker compose logs -f web worker
 ```
 
-Yang harus `healthy` / `running`: `web`, `worker`, `postgres`, `redis`, `minio`, `nginx`.
+Yang harus `running`: `web`, `worker`, `nginx`. Tidak ada `postgres` / `redis` / `minio` lagi.
 
-Cek cepat dari dalam VPS:
+Cek cepat:
 ```bash
 curl -I http://localhost:3000
-docker compose exec postgres pg_isready
-docker compose exec redis redis-cli ping
+docker compose logs worker --tail 50
 ```
 
-## 6. Nginx + HTTPS (Let's Encrypt)
+## 7. Nginx + HTTPS (Let's Encrypt, opsional buat pribadi)
 
-Di `docker-compose.yml`, service `nginx` sudah me-reverse-proxy ke `web:3000`.
-
-Untuk HTTPS, di VPS jalankan Certbot sekali (atau pakai image Nginx + Certbot):
+Kalau web diekspos ke internet, wajib HTTPS:
 
 ```bash
 sudo apt install certbot python3-certbot-nginx -y
 sudo certbot --nginx -d domain-kamu -d www.domain-kamu
-# ikuti prompt, pilih redirect HTTP -> HTTPS
 sudo certbot renew --dry-run
 ```
 
-Setelah itu buka `https://domain-kamu`. Kalau masih pakai Nginx di Docker, sesuaikan config di `nginx/nginx.conf` dan mount folder `/etc/letsencrypt` ke container — lihat komentar di file tersebut.
+Kalau cuma dipakai sendiri lewat Tailscale / SSH tunnel, langkah ini boleh dilewati — akses `http://IP-VPS:3000` dari dalam tunnel saja, dan jangan buka port 80/443 ke publik.
 
-## 7. Cek end-to-end
+Sesuaikan `nginx/nginx.conf` dan mount `/etc/letsencrypt` di `docker-compose.yml` kalau pakai HTTPS via Docker (lihat komentar di file tersebut).
 
-1. Buka `https://domain-kamu`, daftar/login.
-2. Upload video pendek (1–2 menit) buat tes.
-3. Lihat log worker: `docker compose logs -f worker`
-4. Tunggu status jadi `DONE`, cek klip bisa di-preview dan di-download.
+## 8. Cek end-to-end
 
-Kalau job macet di `PROCESSING` lebih dari 30 menit untuk video pendek, cek:
+1. Buka web, login pakai `ADMIN_PASSWORD`.
+2. Tempel URL YouTube pendek (atau upload video 1–2 menit).
+3. Klik “Cari momen” → cek `moments.json` keluar (5–10 kandidat + skor).
+4. Pilih 1 momen + style → “Produksi” → lihat log worker: `docker compose logs -f worker`
+5. Tunggu `qa_check.py` PASS → status `DONE` → klip bisa di-preview dan di-download.
+
+Kalau job macet, cek:
 ```bash
 docker compose logs worker --tail 200
-docker compose exec redis redis-cli LLEN bull:clipping:wait
 df -h   # disk penuh?
-free -h # RAM habis?
+free -h # RAM habis? (jangan jalanin 2 clipkit bersamaan)
+ls -lh /data/videos/  # via: docker compose exec worker ls -lh /data/videos/
 ```
 
-## 8. Backup (jangan dilewatkan)
+## 9. Backup (pribadi, sederhana)
 
-Cron harian di VPS (pukul 03:00):
+Cron harian (pukul 03:00) — copy file DB + folder video:
 
 ```bash
-# Backup Postgres
-0 3 * * * docker exec web-clipping-postgres-1 pg_dump -U webclipping webclipping | gzip > /home/deploy/backup/db-$(date +\%F).sql.gz
-
-# Backup MinIO (volume) — cukup backup folder volume Docker secara berkala
-# + hapus backup lebih dari 7 hari:
-0 3 * * * find /home/deploy/backup -name "*.sql.gz" -mtime +7 -delete
+0 3 * * * tar -czf /home/deploy/backup/web-clipping-$(date +\%F).tar.gz -C /var/lib/docker/volumes web-clipping_clipping-data 2>/dev/null || docker run --rm -v web-clipping_clipping-data:/data -v /home/deploy/backup:/backup alpine tar -czf /backup/web-clipping-$(date +\%F).tar.gz -C /data .
+0 3 * * * find /home/deploy/backup -name "web-clipping-*.tar.gz" -mtime +7 -delete
 ```
 
-Simpan satu salinan backup di luar VPS (laptop / R2) seminggu sekali.
+Simpan satu salinan di laptop seminggu sekali. Itu sudah cukup buat 1 user.
 
-## 9. Update aplikasi
+## 10. Update aplikasi + skill
 
 ```bash
 cd ~/web-clipping
 git pull
+git submodule update --init --recursive
+# kalau mau update skill ke versi terbaru:
+# git submodule update --remote vendor/clip-agent-skills
 docker compose up -d --build
-docker compose exec web npx prisma migrate deploy
 docker compose logs -f web worker
 ```
 
-## 10. Perintah yang sering dipakai
+## 11. Perintah yang sering dipakai
 
 ```bash
 docker compose ps                 # status service
 docker compose logs -f web         # log web
-docker compose logs -f worker      # log worker
+docker compose logs -f worker      # log worker (log clipkit per langkah)
 docker compose restart worker      # restart worker saja
-docker compose up -d --scale worker=2  # tambah worker
 docker compose down                # matikan semua (data di volume tetap aman)
 docker system prune -f             # bersih-bersih image lama (hati-hati)
 ```

@@ -1,103 +1,120 @@
-# Arsitektur web-clipping (VPS-only)
+# Arsitektur web-clipping (VPS-only, pemakaian pribadi)
 
-Dokumen ini rancangan sistemnya. Tujuannya: satu orang bisa develop dan jalanin sendiri di satu VPS, tanpa serverless, tanpa vendor yang membatasi durasi proses video.
+Dokumen ini rancangan sistemnya. Satu orang, satu VPS, tanpa pembayaran, tanpa LLM berbayar. Web cuma UI tipis — semua logika clipping adalah script di [clip-agent-skills](https://github.com/devcoderama/clip-agent-skills) (v3.0.1), yang dipanggil worker.
 
 ## 1. Prinsip desain
 
-1. **Web ringan, worker berat.** Semua yang lama (transkrip, potong video) jalan di background, bukan di request HTTP. User upload → langsung dapat job ID → polling status.
-2. **Satu VPS dulu, scale belakangan.** Semua service di Docker Compose. Kalau antrean numpuk, tambah replica `worker`, bukan rewrite arsitektur.
-3. **Abstraksi di batas luar.** AI, storage, dan payment dibungkus interface (`lib/ai/`, `lib/storage/`, `lib/billing/`). Ganti OpenAI → Gemini atau MinIO → R2 cukup di satu file.
-4. **File di storage, metadata di DB.** Postgres tidak pernah menyimpan video. Yang disimpan: path, durasi, status, skor, dan hasil transkrip (teks).
-5. **Job bisa gagal dengan aman.** Setiap tahap bisa di-retry, ada timeout, dan file sementara dibersihkan kalau job gagal.
+1. **Web ringan, worker berat, script yang kerja.** Web tidak pernah memanggil FFmpeg/Whisper langsung. Web cuma buat Job + simpan metadata. Worker menjalankan script skill (`find_moments.py`, `clipkit.py`, `qa_check.py`).
+2. **Tanpa LLM, tanpa API berbayar.** Momen dipilih dari sinyal terukur (heatmap, energi audio, transkrip, tawa/teriakan, scene change), bukan dari model chat. Transkrip lokal (faster-whisper).
+3. **Tanpa multi-user / pembayaran.** Satu user. Satu password di `.env`. Tidak ada kredit, langganan, webhook payment, atau registrasi.
+4. **Satu VPS, service sesedikit mungkin.** Cuma `web` + `worker` + `nginx`. Tanpa Postgres, Redis, atau MinIO — DB-nya SQLite (satu file), antrean-nya tabel Job di DB, storage-nya disk lokal.
+5. **Jangan edit skill di repo ini.** Skill hidup di submodule `vendor/clip-agent-skills`. Kalau skill di-update, update submodule-nya. Web/worker cuma memanggil script-nya dengan argumen + `config.yaml`.
+6. **Job bisa gagal dengan aman.** Clipkit bisa `resume` per langkah, log per langkah disimpan, file sementara dibersihkan kalau job gagal. QA FAIL = job tidak dianggap selesai.
 
 ## 2. Diagram sistem
 
 ```mermaid
 flowchart TB
-    U[User / Browser] -->|HTTPS| N[Nginx :443<br/>reverse proxy + limit upload]
+    U[Kamu / Browser] -->|HTTPS| N[Nginx :443<br/>reverse proxy]
     N --> W[Web App<br/>Next.js :3000]
-    W -->|Prisma| DB[(PostgreSQL :5432)]
-    W -->|enqueue| R[(Redis :6379<br/>BullMQ)]
-    W -->|presigned upload| S[(MinIO :9000<br/>S3-compatible)]
-    R --> WK[Worker<br/>Node + FFmpeg + faster-whisper]
-    WK -->|baca/tulis file| S
+    W -->|Prisma| DB[(SQLite<br/>/data/web-clipping.db)]
+    W -->|buat Job| WK[Worker<br/>Python pembungkus clipkit]
+    WK -->|panggil script| S[clip-agent-skills<br/>vendor/clip-agent-skills]
+    WK -->|baca/tulis file| D[(Disk lokal /data<br/>video + klip + moments.json)]
     WK -->|update status| DB
-    WK -->|LLM highlight| AI[OpenAI / Gemini API]
     U -->|download klip| N
 ```
 
-Semua service di atas jalan di satu VPS via `docker-compose.yml`, di network Docker yang sama (`web-clipping-net`). Yang terekspos ke publik hanya Nginx (80/443).
+Semua service jalan di satu VPS via `docker-compose.yml`, di network Docker yang sama. Yang terekspos ke publik hanya Nginx (80/443) — dan untuk pemakaian pribadi, lebih aman tidak diekspos sama sekali, akses lewat Tailscale / SSH tunnel.
 
 ## 3. Komponen
 
 ### 3.1 Web App — `apps/web/` (Next.js 15, TypeScript)
 
-- **Halaman:** landing, login, dashboard, detail project/video, halaman klip + preview, settings/billing.
+- **Halaman:** login (satu password), dashboard, detail video, halaman klip + preview, settings (style default, `config.yaml` ringkas).
 - **API (Route Handlers):**
-  - `POST /api/videos` — buat project + minta presigned URL upload
-  - `POST /api/videos/:id/confirm` — upload selesai, enqueue job clipping
-  - `GET /api/videos/:id` — status + daftar klip
-  - `GET /api/videos/:id/status` — polling status job (atau SSE/WebSocket di v0.2)
-  - `POST /api/clips/:id/regenerate` — minta ulang satu klip
-  - `GET /api/clips/:id/download` — redirect ke presigned URL (berlaku singkat)
-- **Tugasnya hanya:** auth, validasi, simpan metadata, enqueue, dan sajikan status. Tidak pernah memanggil FFmpeg.
+  - `POST /api/videos` — buat video dari upload file atau URL YouTube
+  - `POST /api/videos/:id/find-moments` — jalankan `find_moments.py`, hasilkan `moments.json`
+  - `POST /api/videos/:id/clip` — pilih 1–5 momen, enqueue job clipkit
+  - `GET /api/videos/:id` — status + daftar klip + skor + alasan
+  - `GET /api/videos/:id/status` — polling status job
+  - `POST /api/clips/:id/regenerate` — render ulang satu momen via clipkit
+  - `GET /api/clips/:id/download` — download file dari `/data` (cek password dulu)
+- **Tugasnya hanya:** auth single-user, validasi, simpan metadata, buat Job, sajikan status + file hasil. Tidak pernah memanggil FFmpeg.
 
-### 3.2 Worker — `apps/worker/` (Node.js + TypeScript)
+### 3.2 Worker — `apps/worker/` (Python 3.12)
 
-Satu worker = satu job dalam satu waktu (concurrency 1 per container di MVP, supaya CPU tidak rebutan). Scale dengan `docker compose up --scale worker=2`.
+Pembungkus tipis, bukan mesin clipping baru. Satu worker = satu job dalam satu waktu (concurrency 1 — sesuai `config.yaml` clipkit: RAM ketat, jangan render + Whisper bersamaan).
 
-Pipeline per job (`clipping`):
+Worker mengambil Job `QUEUED` dari SQLite (polling tiap 5 detik), lalu menjalankan, berurutan:
 
-| Tahap | Yang dilakukan | Tool | Perkiraan waktu* |
-|---|---|---|---|
-| 1. Download | Ambil video asli dari MinIO ke `/tmp/job-<id>/` | MinIO SDK | detik |
-| 2. Probe | Baca durasi, resolusi, fps, audio ada/tidak | `ffprobe` | detik |
-| 3. Ekstrak audio | Ambil audio 16kHz mono WAV | `ffmpeg` | < 1 mnt |
-| 4. Transkrip | Audio → teks + timestamp per kata/segmen | faster-whisper `small` (lokal) | ~0.3–0.5x durasi video (CPU) |
-| 5. Pilih momen | Kirim transkrip (+ durasi) ke LLM, minta 3–5 momen + skor viral + judul + hook | GPT-4o-mini / Gemini | 10–30 dtk |
-| 6. Potong | Potong tiap momen, crop ke 9:16, scale 1080x1920 | `ffmpeg` | ~0.5x durasi klip |
-| 7. Caption | Buat SRT/ASS dari segmen transkrip, burn-in ke video | `ffmpeg` + `libass` | bareng tahap 6 |
-| 8. Upload hasil | Upload klip + thumbnail + SRT ke MinIO, update DB `done` | MinIO SDK | detik–mnt |
-| 9. Bersihkan | Hapus `/tmp/job-<id>/` | — | detik |
+| Tahap | Script skill yang dipanggil | Yang dilakukan |
+|---|---|---|
+| 1. Cari momen | `skills/youtube-clipping/scripts/find_moments.py` (+ `yt-dlp --dump-json` buat heatmap) | Heatmap + audio energy + transkrip + laugh/shout + scene change → `moments.json` (5–10 kandidat, skor, alasan, hook, layout) |
+| 2. Download sumber | `skills/clip-production/scripts/fetch_source.sh` (dipanggil clipkit) | yt-dlp, paksa H.264 DASH `bestvideo[height<=1080][vcodec^=avc1]+bestaudio`, pre-roll 10 dtk |
+| 3. Transkrip word-level | `skills/clip-production/scripts/transcribe_words.py` (faster-whisper `small`, 16 kHz, `word_timestamps=True`) | Teks + timestamp per kata, jadi acuan timing caption. `base` cuma buat cari momen, timing-nya bisa meleset ~4,5 dtk — jangan pakai buat caption final |
+| 4. Window + dead-air + hook | `scripts/remove_deadair.py`, `scripts/hook_reorder.py` (via clipkit) | Cold open dari momen terkuat, hapus jeda diam/filler, hook dipindah ke detik 0–3 |
+| 5. Reframe | `skills/clip-production/scripts/reframe.py` | Layout dari `moments.json`: `v3-split`, `vertical-crop`, `blur-bg`, dll. Deteksi wajah YuNet + tracking pembicara |
+| 6. Caption | Caption ASS dari `whisper-subtitles` (PlayRes 1080x1920 eksplisit, font Montserrat ExtraBold) | Caption karaoke, tepi bawah sesuai platform (Shorts-only y1500–1560, cross-post y<=1248) |
+| 7. Render + loudnorm | `clipkit.py` → FFmpeg 8.x + `loudnorm.sh` | Klip 1080x1920, H.264 High, `yuv420p`, AAC 384 kbps, `-movflags +faststart`, loudness -14 LUFS, true peak -1 dBTP |
+| 8. QA gate | `skills/clip-qa-gate/scripts/qa_check.py <klip> --ass caption.ass --moments moments.json` | 20 cek: durasi, resolusi, caption safe zone, loudness, dll. FAIL → perbaiki, jangan tandai DONE |
+| 9. Paket upload | clipkit `upload-package/` | Judul, deskripsi, hashtag, cover — buat posting manual di browser |
+| 10. Bersihkan | — | Hapus file antara kalau `keep_intermediates: false`, update DB `DONE`, simpan log per langkah |
 
-\* Video 30 menit di VPS 4 vCPU: total sekitar 10–20 menit per video di MVP. Ini normal — user menunggu lewat status job, bukan loading page.
+Satu perintah clipkit menjalankan tahap 2–9 sekaligus:
+```bash
+python3 vendor/clip-agent-skills/skills/clip-production/scripts/clipkit.py \
+  --moments moments.json --url "https://www.youtube.com/watch?v=XXXX" \
+  --out-dir work/klip-01 --style gaming-hype --platform auto
+# --source file.mp4 = pakai file lokal tanpa download
+# --all = proses semua momen di moments.json berurutan
+# resume: jalankan lagi, clipkit lanjut dari langkah terakhir yang sukses
+```
 
 Aturan worker:
-- Timeout per job 2 jam, retry maks 2x kalau gagal di tahap 1–4, tidak retry kalau LLM mengembalikan format tidak valid (langsung `failed` + log).
-- Jangan proses dua job di satu container bersamaan.
-- Simpan log tiap tahap ke DB (`JobLog`) biar gampang debug.
+- Timeout per job 2 jam. Jangan jalankan dua clipkit bersamaan.
+- Simpan log tiap langkah clipkit ke DB (`Job.logs`) biar gampang debug.
+- Kalau satu langkah gagal, laporkan langkah + state-nya, jangan retry di run yang sama (aturan emas skill).
 
-### 3.3 Antrean — Redis + BullMQ
+### 3.3 Cari momen — tanpa LLM
 
-- Queue: `clipping`, prioritas normal. Job berisi `{ videoId, userId }` saja — bukan file video.
-- Event: `completed`, `failed`, `progress` (update persen ke DB tiap tahap).
-- Kalau Redis mati, job yang belum selesai aman di Postgres (`status=processing`, bisa di-requeue manual).
+`find_moments.py` menggabungkan sinyal, bobot default di `config.yaml` (W1, belum dikalibrasi):
+- heatmap 0.30, audio_energy 0.20, transcript 0.20, laugh_shout_burst 0.10, scene_change 0.10, comments 0.10
+- Window target 45 dtk, min 8 dtk, maks 180 dtk, pre-roll 1,5 dtk
+- Tiap kandidat dinilai rubrik 7 kriteria, output `moments.json`:
+```json
+{
+  "video_id": "XXXX",
+  "video_title": "...",
+  "generated_at": "2026-12-05T...",
+  "moments": [
+    {"start": 123.5, "end": 168.0, "score": 87,
+     "alasan": "punchline + tawa penonton + puncak heatmap",
+     "hook": "Kalimat pembuka 1 baris",
+     "layout": "v3-split", "risiko_hak_cipta": "rendah"}
+  ]
+}
+```
+Tidak ada yang menjamin FYP/viral — yang ada sinyal terukur + loop pengukuran (`clip-performance-loop`: catat metrik, analisis mingguan).
 
-### 3.4 Database — PostgreSQL + Prisma
+### 3.4 Database — SQLite + Prisma
+
+Satu file, satu user. Tidak ada tabel User/kredit/billing.
 
 ```prisma
-model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  credits   Int      @default(10) // kredit gratis awal
-  videos    Video[]
-  createdAt DateTime @default(now())
-}
-
 model Video {
-  id           String   @id @default(cuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id])
-  title        String
-  originalKey  String   // path di MinIO, mis. videos/<id>/original.mp4
-  durationSec  Int?
-  status       VideoStatus @default(UPLOADED) // UPLOADED, QUEUED, PROCESSING, DONE, FAILED
-  transcript   Json?    // segmen Whisper: [{start, end, text}]
+  id          String   @id @default(cuid())
+  title       String
+  sourceType  String   // UPLOAD | YOUTUBE_URL
+  sourceUrl   String?
+  filePath    String?  // /data/videos/<id>/original.mp4
+  durationSec Int?
+  status      VideoStatus @default(UPLOADED) // UPLOADED, FINDING_MOMENTS, QUEUED, PROCESSING, DONE, FAILED
+  momentsPath String?  // /data/videos/<id>/moments.json
   errorMessage String?
-  clips        Clip[]
-  jobs         Job[]
-  createdAt    DateTime @default(now())
+  clips       Clip[]
+  jobs        Job[]
+  createdAt   DateTime @default(now())
 }
 
 model Clip {
@@ -107,12 +124,15 @@ model Clip {
   title      String
   startSec   Float
   endSec     Float
-  score      Int    // 0-100, skor viral dari LLM
-  reason     String // kenapa momen ini menarik
-  hook       String // kalimat pembuka buat caption/cover
-  clipKey    String // path klip di MinIO
-  thumbKey   String?
-  captionKey String? // SRT
+  score      Int    // skor find_moments, 0-100
+  reason     String
+  hook       String
+  layout     String // v3-split | vertical-crop | ...
+  style      String // podcast-clean | gaming-hype | ...
+  clipPath   String // /data/videos/<id>/clips/<clipId>.mp4
+  thumbPath  String?
+  captionPath String? // .ass
+  qaStatus   String // PASS | FAIL | NOT_RUN
   createdAt  DateTime @default(now())
 }
 
@@ -120,67 +140,58 @@ model Job {
   id        String    @id @default(cuid())
   videoId   String
   video     Video     @relation(fields: [videoId], references: [id])
-  type      String    @default("clipping")
+  type      String    // find_moments | clipping
   status    JobStatus @default(QUEUED)
   progress  Int       @default(0)
-  logs      Json?     // [{step, at, message}]
+  logs      String?   // log per langkah clipkit (teks/JSON)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 }
 
-enum VideoStatus { UPLOADED QUEUED PROCESSING DONE FAILED }
+enum VideoStatus { UPLOADED FINDING_MOMENTS QUEUED PROCESSING DONE FAILED }
 enum JobStatus   { QUEUED PROCESSING DONE FAILED }
 ```
 
-### 3.5 Storage — MinIO (S3-compatible)
+Backup DB = copy file `/data/web-clipping.db` (lihat `SETUP-VPS.md`).
 
-Bucket:
-- `web-clipping` (atau pisah `uploads` + `outputs`)
-- Struktur key: `videos/<videoId>/original.mp4`, `videos/<videoId>/clips/<clipId>.mp4`, `.../thumb.jpg`, `.../captions.srt`
-- Upload user: presigned PUT langsung ke MinIO, tidak lewat Next.js (hemat RAM + tidak kena limit body).
-- Download klip: presigned GET 15 menit.
-- Retensi MVP: video asli dihapus otomatis 7 hari setelah selesai (hemat disk), klip disimpan 30 hari atau sampai user hapus.
+### 3.5 Storage — disk lokal
 
-Nanti kalau pindah ke Cloudflare R2 / S3, yang berubah hanya endpoint + kredensial di `.env`, bukan kode worker.
+- Struktur: `/data/videos/<videoId>/original.mp4`, `/data/videos/<videoId>/moments.json`, `/data/videos/<videoId>/clips/<clipId>.mp4`, `.../thumb.jpg`, `.../caption.ass`, `.../upload-package/`
+- Upload: browser upload ke web (maks 2 GB) → web simpan ke `/data`, atau URL YouTube → worker download via yt-dlp ke `/data`.
+- Download klip: web layani file dari `/data` setelah cek password. Tidak ada presigned URL / S3.
+- Retensi pribadi: hapus manual dari dashboard kalau disk menipis. Tidak ada auto-hapus.
 
-### 3.6 Auth & billing
+### 3.6 Auth — single-user
 
-- **Auth:** Auth.js (NextAuth v5), session di Postgres, login Google + magic link email. Semua API cek session.
-- **Kredit MVP:** tiap user baru dapat 10 kredit. 1 video (maks 30 menit) = 5 kredit, 1 klip regenerate = 1 kredit. Cek kredit sebelum enqueue, potong kredit saat job `DONE` (atau saat enqueue — pilih satu, konsisten).
-- **Pembayaran v0.3:** Midtrans Snap + webhook `POST /api/webhooks/midtrans` → tambah kredit. Jangan campur webhook dengan worker.
+- Satu password di `.env`: `ADMIN_PASSWORD`. Login → cookie session (httpOnly, 7 hari).
+- Tidak ada registrasi, lupa password = ganti `ADMIN_PASSWORD` di VPS + restart web.
+- Kalau web tidak terekspos ke internet (Tailscale / localhost VPS saja), password ini sudah cukup. Kalau diekspos, wajib HTTPS + password kuat.
 
-## 4. Alur end-to-end (user story)
+## 4. Alur end-to-end
 
-1. User login → dashboard → klik Upload → pilih video.
-2. Web minta presigned URL → browser upload langsung ke MinIO → klik “Proses”.
-3. Web buat `Video(status=QUEUED)` + `Job` + enqueue ke BullMQ, potong/cek kredit.
-4. Worker ambil job → jalankan pipeline 1–9 → update progress (10% → 30% → … → 100%).
-5. User lihat status di dashboard (polling 5 detik) → `DONE` → daftar klip muncul dengan skor, judul, thumbnail.
-6. User preview klip, bisa ganti judul, lalu Download (presigned URL) atau Regenerate satu klip.
+1. Login (satu password) → dashboard → Upload file atau tempel URL YouTube.
+2. Klik “Cari momen” → worker jalankan `find_moments.py` → `moments.json` muncul, 5–10 kandidat terurut + skor + alasan.
+3. Pilih 1–5 momen + style → klik “Produksi” → worker jalankan `clipkit.py` (tahap 2–9) → update progress per langkah.
+4. `qa_check.py` jalan → PASS → status `DONE`, klip muncul dengan thumbnail, skor, judul, hook.
+5. Preview klip, ganti judul kalau perlu, Download. Posting manual ke YouTube/TikTok/IG lewat browser, pakai isi `upload-package/`.
 
-## 5. Keamanan
+## 5. Keamanan (pribadi)
 
-- Validasi di server: tipe file (mp4/mov/webm), ukuran maks 2 GB, durasi maks 2 jam (cek via `ffprobe` di worker, tolak kalau melebihi).
-- Semua file akses via presigned URL, bucket tidak public.
-- Rate limit: 5 upload/jam/user di MVP, 10 request status/menit.
-- Jangan simpan API key di repo — hanya di `.env` VPS + GitHub Secrets kalau ada CI.
-- Nginx: `client_max_body_size` hanya relevan kalau upload lewat web (di MVP tidak, tapi tetap set 10 MB buat API biasa), blokir akses langsung ke :3000/:9000 dari publik lewat firewall (UFW: hanya 22, 80, 443).
+- Validasi: tipe file (mp4/mov/webm), ukuran maks 2 GB, durasi maks 2 jam (cek `ffprobe` di worker).
+- Jangan commit `.env` dan `config.yaml` (berisi password + path pribadi).
+- Firewall (UFW): hanya 22, 80, 443. Port 3000 tidak dibuka ke publik — hanya lewat Nginx.
+- Login YouTube/Whop/TikTok selalu dilakukan pemilik di browser resmi. Web ini tidak pernah menyimpan/menebak/mengirim ulang kode login/OTP.
 
-## 6. Scaling (nanti, bukan sekarang)
+## 6. Yang sengaja tidak dipakai
 
-- **Antrean numpuk:** `docker compose up --scale worker=2` (atau 3). Tiap worker 1 job.
-- **Disk penuh:** pindah MinIO ke volume besar / R2, aktifkan lifecycle hapus video asli.
-- **Transkrip lambat:** ganti faster-whisper `small` → Whisper API, atau tambah VPS GPU khusus worker (pisah dari web).
-- **Banyak user:** pisah VPS web dan VPS worker, tambah Nginx load balancer — arsitektur tidak berubah, hanya Compose dipisah per host.
+- **LLM / OpenAI / Gemini:** momen dipilih script `find_moments.py`, bukan model chat. Tidak ada biaya per video, tidak ada API key AI.
+- **Pembayaran / Midtrans / Stripe / kredit:** pemakaian pribadi, tidak ada yang dijual.
+- **Vercel / serverless:** durasi function terlalu pendek buat FFmpeg/Whisper/clipkit.
+- **Postgres / Redis / MinIO:** overkill buat 1 user — SQLite + tabel Job + disk lokal cukup, dan lebih gampang di-backup.
+- **Kubernetes:** overkill buat 1 VPS dan 1 orang.
 
-## 7. Yang sengaja tidak dipakai
+## 7. Definisi selesai (MVP pribadi)
 
-- **Vercel / serverless:** durasi function terlalu pendek buat FFmpeg/Whisper, storage tidak persisten.
-- **Queue di Postgres saja:** bisa, tapi BullMQ + Redis lebih gampang buat retry/progress/scale.
-- **Transkrip + LLM di satu request HTTP:** akan timeout dan bikin web hang.
-
-## 8. Definisi selesai (MVP)
-
-- Upload 30 menit → dalam 20 menit muncul 3–5 klip 9:16 + caption, bisa di-download.
-- Job gagal menampilkan pesan error yang jelas, bukan halaman blank.
-- Satu VPS bisa di-rebuild dari nol hanya dengan `git pull` + `docker compose up -d` + `.env`.
+- Video 30 menit (upload / YouTube) → `moments.json` keluar, lalu 3–5 klip 1080x1920 + caption, QA PASS, bisa di-download.
+- Job gagal menampilkan langkah + log yang gagal, bukan halaman blank.
+- Satu VPS bisa di-rebuild dari nol hanya dengan `git pull` + `git submodule update` + `docker compose up -d` + `.env` + `config.yaml`.

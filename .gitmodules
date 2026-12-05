@@ -1,0 +1,3 @@
+[submodule "vendor/clip-agent-skills"]
+	path = vendor/clip-agent-skills
+	url = https://github.com/devcoderama/clip-agent-skills.git

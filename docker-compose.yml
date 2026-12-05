@@ -1,6 +1,7 @@
-# web-clipping — VPS-only stack
+# web-clipping — VPS-only, pemakaian pribadi
 # Jalankan:  docker compose up -d --build
-# Hanya Nginx yang terekspos ke publik (80/443). Service lain hanya di network internal.
+# Service: web + worker + nginx saja. Tanpa postgres/redis/minio.
+# Tanpa pembayaran, tanpa LLM berbayar — worker memanggil clip-agent-skills.
 services:
   web:
     build:
@@ -10,17 +11,10 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-webclipping}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-webclipping}
-      REDIS_URL: redis://redis:6379
-      MINIO_ENDPOINT: minio
-      MINIO_PORT: "9000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
+      DATABASE_URL: file:/data/web-clipping.db
+      DATA_DIR: /data
+    volumes:
+      - clipping-data:/data
     networks: [web-clipping-net]
 
   worker:
@@ -31,73 +25,17 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-webclipping}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-webclipping}
-      REDIS_URL: redis://redis:6379
-      MINIO_ENDPOINT: minio
-      MINIO_PORT: "9000"
-      TRANSCRIBE_PROVIDER: ${TRANSCRIBE_PROVIDER:-local}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
+      DATABASE_URL: file:/data/web-clipping.db
+      DATA_DIR: /data
+      CLIP_SKILLS_DIR: /app/vendor/clip-agent-skills
+      CONFIG_PATH: /app/config.yaml
     volumes:
-      - worker-tmp:/tmp/web-clipping
+      - clipping-data:/data
+      - ./vendor/clip-agent-skills:/app/vendor/clip-agent-skills:ro
+      - ./config.yaml:/app/config.yaml:ro
     networks: [web-clipping-net]
-    # Scale worker kalau antrean numpuk:
-    # docker compose up -d --scale worker=2
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: web-clipping-postgres
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-webclipping}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-webclipping}
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-webclipping}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks: [web-clipping-net]
-
-  redis:
-    image: redis:7-alpine
-    container_name: web-clipping-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks: [web-clipping-net]
-
-  minio:
-    image: minio/minio:latest
-    container_name: web-clipping-minio
-    restart: unless-stopped
-    env_file: .env
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    volumes:
-      - minio-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks: [web-clipping-net]
+    # Concurrency HARUS 1 (config clipkit: RAM ketat).
+    # Jangan scale worker jadi 2 — clipkit tidak boleh jalan bersamaan.
 
   nginx:
     image: nginx:alpine
@@ -114,10 +52,7 @@ services:
     networks: [web-clipping-net]
 
 volumes:
-  postgres-data:
-  redis-data:
-  minio-data:
-  worker-tmp:
+  clipping-data:
 
 networks:
   web-clipping-net:
