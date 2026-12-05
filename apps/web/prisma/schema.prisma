@@ -1,0 +1,78 @@
+// Prisma schema — web-clipping, pemakaian pribadi.
+// SQLite satu file: DATABASE_URL="file:/data/web-clipping.db"
+// Tanpa tabel User / kredit / billing — satu user, satu password di .env.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Video {
+  id           String      @id @default(cuid())
+  title        String
+  sourceType   String // UPLOAD | YOUTUBE_URL
+  sourceUrl    String?
+  filePath     String? // /data/videos/<id>/original.mp4
+  durationSec  Int?
+  status       VideoStatus @default(UPLOADED)
+  momentsPath  String? // /data/videos/<id>/moments.json
+  errorMessage String?
+  clips        Clip[]
+  jobs         Job[]
+  createdAt    DateTime    @default(now())
+}
+
+model Clip {
+  id          String   @id @default(cuid())
+  videoId     String
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  title       String
+  startSec    Float
+  endSec      Float
+  score       Int // skor find_moments, 0-100
+  reason      String   @default("")
+  hook        String   @default("")
+  layout      String   @default("v3-split")
+  style       String   @default("podcast-clean")
+  clipPath    String // /data/videos/<id>/clips/<clipId>.mp4
+  thumbPath   String?
+  captionPath String? // .ass
+  qaStatus    String   @default("NOT_RUN") // PASS | FAIL | NOT_RUN
+  createdAt   DateTime @default(now())
+
+  @@index([videoId])
+}
+
+model Job {
+  id        String    @id @default(cuid())
+  videoId   String
+  video     Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  type      String // find_moments | clipping
+  status    JobStatus @default(QUEUED)
+  progress  Int       @default(0)
+  logs      String? // log per langkah clipkit (teks)
+  payload   String? // JSON: {momentIndexes, style, ...} — dibaca worker
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([videoId, status])
+}
+
+enum VideoStatus {
+  UPLOADED
+  FINDING_MOMENTS
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}

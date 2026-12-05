@@ -15,6 +15,8 @@ services:
       DATA_DIR: /data
     volumes:
       - clipping-data:/data
+    # Prisma migration (SQLite) jalan dulu, baru Next.js start.
+    command: ["sh", "-c", "npx prisma migrate deploy && npm start"]
     networks: [web-clipping-net]
 
   worker:

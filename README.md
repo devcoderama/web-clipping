@@ -6,7 +6,7 @@ Web clipping ala OpusClip buat **pemakaian pribadi** — upload video panjang / 
 
 **Hosting: VPS-only.** Sengaja tidak pakai Vercel / serverless, biar proses video (FFmpeg + faster-whisper + clipkit) bisa jalan lama, bebas install dependency, dan biaya tetap: cuma sewa VPS.
 
-> Status: **rancangan + starter infra (v0.1 blueprint, personal)**. Kode aplikasi (Next.js + worker Python) menyusul mengikuti rancangan di `docs/`.
+> Status: **skeleton v0.1 (personal)** — `apps/web` (Next.js) + `apps/worker` (Python) sudah ada sebagai starter, mengikuti rancangan di `docs/`. Skeleton ini ditulis dan di-push, tapi **belum di-build/di-test di VM ini** (tidak ada `npm install`, `next build`, `pip install`, atau clone skill yang dijalankan di sini). Verifikasi build di VPS/laptop setelah `git submodule update --init` + `docker compose up -d --build`, mulai dari video pendek.
 
 ## Fitur (pribadi, MVP)
 
@@ -110,8 +110,8 @@ web-clipping/
 │   ├── CLIP-AGENT-SKILLS.md    # pemetaan skill → fitur web + perintah script
 │   └── SETUP-VPS.md            # setup VPS dari nol sampai HTTPS
 ├── vendor/clip-agent-skills/   # submodule, jangan edit langsung di sini
-├── apps/web/                   # Next.js (menyusul)
-└── apps/worker/                # Pembungkus Python clipkit (menyusul)
+├── apps/web/                   # Next.js: dashboard, login, API, Prisma SQLite
+└── apps/worker/                # Python: worker.py (find_moments → clipkit → qa_check)
 ```
 
 ## Perkiraan biaya (pribadi)
