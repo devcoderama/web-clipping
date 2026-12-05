@@ -1,11 +1,7 @@
-import { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
-  faCheck,
   faClapperboard,
   faClosedCaptioning,
-  faCopy,
-  faDownload,
   faMicrophoneLines,
   faScissors,
   faShapes,
@@ -20,13 +16,7 @@ import {
 import { EXPORT_PRESETS } from "../lib/exportPresets";
 import { HYPERFRAME_TEMPLATES } from "../lib/hyperframes";
 import { REMOTION_COMPOSITIONS } from "../lib/remotion";
-import {
-  YTDLP_KINDS,
-  YTDLP_INSTALL_STEPS,
-  buildYtDlpCommand,
-  isYouTubeUrl,
-  type YtDlpKind,
-} from "../lib/references";
+import YouTubeImport from "./YouTubeImport";
 
 const TOOL_ICONS: Record<string, typeof faScissors> = {
   remotion: faClapperboard,
@@ -54,24 +44,6 @@ interface Props {
 }
 
 export default function EditingTools({ value, onChange }: Props) {
-  const [refUrl, setRefUrl] = useState("");
-  const [refKind, setRefKind] = useState<YtDlpKind>("video");
-  const [copied, setCopied] = useState(false);
-
-  const urlOk = refUrl.trim() === "" || isYouTubeUrl(refUrl);
-  const command = refUrl.trim() && urlOk ? buildYtDlpCommand(refUrl, refKind) : "";
-
-  async function copyCommand() {
-    if (!command) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  }
-
   return (
     <section className="card">
       <h2>
@@ -163,56 +135,23 @@ export default function EditingTools({ value, onChange }: Props) {
             <option value="karaoke">Karaoke word-level (timestamp kata diinterpolasi)</option>
           </select>
         </div>
+        <div className="field">
+          <label htmlFor="loudnorm-toggle">
+            <input
+              id="loudnorm-toggle"
+              type="checkbox"
+              checked={value.loudnorm}
+              onChange={(e) => onChange({ ...value, loudnorm: e.target.checked })}
+            />{" "}
+            Loudnorm -14 LUFS
+          </label>
+          <span className="muted">Normalisasi audio tiap klip ke -14 LUFS (two-pass, video tidak di-encode ulang).</span>
+        </div>
       </div>
 
       <hr className="divider" />
 
-      <div className="yt-box">
-        <h3>
-          <FontAwesomeIcon icon={faYoutubeBrand} /> 05 · yt-dlp — download referensi (lokal)
-        </h3>
-        <p className="muted" style={{ margin: "0 0 12px" }}>
-          yt-dlp tidak bisa jalan di browser. Paste URL YouTube, copy perintahnya, jalankan di
-          terminal laptop, lalu drag-drop file hasilnya ke langkah 1.
-        </p>
-        <div className="field">
-          <label htmlFor="yt-url">URL YouTube</label>
-          <input
-            id="yt-url"
-            type="url"
-            inputMode="url"
-            placeholder="https://www.youtube.com/watch?v=..."
-            value={refUrl}
-            onChange={(e) => setRefUrl(e.target.value)}
-          />
-          {!urlOk && <span>URL bukan YouTube — cek lagi.</span>}
-        </div>
-        <div className="field">
-          <label htmlFor="yt-kind">
-            <FontAwesomeIcon icon={faDownload} /> Jenis download
-          </label>
-          <select id="yt-kind" value={refKind} onChange={(e) => setRefKind(e.target.value as YtDlpKind)}>
-            {YTDLP_KINDS.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.name} — {k.description}
-              </option>
-            ))}
-          </select>
-        </div>
-        {command && (
-          <div className="copy-row">
-            <pre>{command}</pre>
-            <button className="btn btn-ghost" onClick={copyCommand}>
-              <FontAwesomeIcon icon={copied ? faCheck : faCopy} /> {copied ? "Tersalin" : "Copy"}
-            </button>
-          </div>
-        )}
-        <ol>
-          {YTDLP_INSTALL_STEPS.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ol>
-      </div>
+      <YouTubeImport />
     </section>
   );
 }

@@ -7,6 +7,7 @@
 // Yang TIDAK dicek di skeleton ini (butuh ffprobe / loudnorm di browser):
 //  - loudness -14 LUFS ±2, true peak, caption di safe zone (pixel).
 //    Itu TODO: ukur loudness via Web Audio API setelah render.
+import type { LoudnormReport } from "./loudnorm";
 import type { Moment, QaResult } from "./types";
 
 export function srtFromSegments(
@@ -62,13 +63,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   return header + events.join("\n");
 }
 
-export function qaCheck(moment: Moment, blobSize: number, srt: string): QaResult {
+export function qaCheck(moment: Moment, blobSize: number, srt: string, loudness?: LoudnormReport): QaResult {
   const checks: QaResult["checks"] = [];
   const dur = moment.end - moment.start;
   checks.push({ name: "durasi 8–180 dtk", ok: dur >= 8 && dur <= 180, detail: `${dur.toFixed(1)} dtk` });
   checks.push({ name: "resolusi render 1080x1920", ok: true, detail: "parameter render di ffmpeg.ts" });
   checks.push({ name: "caption tidak kosong", ok: srt.trim().length > 0, detail: srt ? "ada caption" : "caption kosong" });
   checks.push({ name: "file hasil tidak kosong", ok: blobSize > 0, detail: `${blobSize} byte` });
+  if (loudness) {
+    checks.push({
+      name: "loudness -14 LUFS ±2",
+      ok: Math.abs(loudness.lufs + 14) <= 2,
+      detail: `${loudness.lufs.toFixed(2)} LUFS`,
+    });
+    checks.push({
+      name: "true peak ≤ -1.0 dBTP",
+      ok: loudness.truePeak <= -1.0,
+      detail: `${loudness.truePeak.toFixed(2)} dBTP`,
+    });
+  }
   const pass = checks.every((c) => c.ok);
   return { status: pass ? "PASS" : "FAIL", checks };
 }

@@ -1,6 +1,8 @@
 // Tipe bersama — semua state hidup di browser, tidak ada database.
 // Video tidak pernah di-upload: File tetap di memori/OPFS browser,
 // hasil klip di-download ke laptop lewat URL.createObjectURL.
+import type { EnergyBucket } from "./heatmap";
+import type { LoudnormReport } from "./loudnorm";
 
 export interface TranscriptSegment {
   start: number; // detik
@@ -27,6 +29,7 @@ export interface ClipResult {
   fileName: string;
   captionSrt: string;
   qa: QaResult;
+  loudness?: LoudnormReport;
 }
 
 export interface QaResult {
@@ -50,4 +53,6 @@ export interface JobState {
   step: string;
   error?: string;
   log: string[];
+  heatmap?: EnergyBucket[];
+  moments?: Moment[];
 }

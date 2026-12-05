@@ -19,7 +19,11 @@ import {
 import { isCrossOriginIsolated } from "./lib/ffmpeg";
 import { runPipeline } from "./lib/pipeline";
 import { DEFAULT_EDITING_SELECTION, type EditingToolsSelection } from "./lib/editingTools";
+import { RENDER_LAYOUTS, type RenderLayout } from "./lib/layouts";
 import EditingTools from "./components/EditingTools";
+import HeatmapStrip from "./components/HeatmapStrip";
+import YouTubeSettings from "./components/YouTubeSettings";
+import YouTubeUploadButton from "./components/YouTubeUploadButton";
 import type { ClipResult, JobState } from "./lib/types";
 import type { WhisperModelId } from "./lib/whisper";
 
@@ -42,8 +46,10 @@ export default function App() {
   const [model, setModel] = useState<WhisperModelId>("tiny");
   const [maxMoments, setMaxMoments] = useState(3);
   const [editing, setEditing] = useState<EditingToolsSelection>(DEFAULT_EDITING_SELECTION);
+  const [layout, setLayout] = useState<RenderLayout>("center-crop");
   const [job, setJob] = useState<JobState>(INITIAL_JOB);
   const [clips, setClips] = useState<ClipResult[]>([]);
+  const [youtubeConnected, setYoutubeConnected] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -75,6 +81,7 @@ export default function App() {
         model,
         maxMoments,
         editing,
+        layout,
         onState: patchJob,
       });
       setClips(results);
@@ -252,6 +259,20 @@ export default function App() {
                     <option value={5}>5 klip</option>
                   </select>
                 </div>
+                <div className="field">
+                  <label htmlFor="clip-layout">Layout klip</label>
+                  <select
+                    id="clip-layout"
+                    value={layout}
+                    onChange={(e) => setLayout(e.target.value as RenderLayout)}
+                  >
+                    {RENDER_LAYOUTS.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name} — {l.description}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <button className="btn btn-primary" onClick={onProcess} disabled={!file || busy}>
@@ -259,12 +280,13 @@ export default function App() {
                 {busy ? "Lagi proses…" : "Proses di browser"}
               </button>
               <p className="muted" style={{ marginBottom: 0 }}>
-                URL YouTube tidak didukung di versi browser — download videonya dulu ke laptop,
-                baru drag-drop ke sini.
+                Tempel URL YouTube di bagian Editing tools (yt-dlp) buat dapetin perintah
+                download-nya, lalu drag-drop file hasilnya ke sini.
               </p>
             </section>
 
             <EditingTools value={editing} onChange={setEditing} />
+            <YouTubeSettings onStatusChange={setYoutubeConnected} />
           </div>
 
           <div className="col col-right">
@@ -295,6 +317,17 @@ export default function App() {
                 <summary>Log ({job.log.length})</summary>
                 <pre>{job.log.join("\n")}</pre>
               </details>
+              <HeatmapStrip
+                buckets={job.heatmap ?? []}
+                moments={job.moments ?? []}
+                duration={duration}
+                onSeek={(t) => {
+                  if (videoRef.current) videoRef.current.currentTime = t;
+                }}
+                onSelectMoment={(i) => {
+                  document.getElementById(`clip-${i}`)?.scrollIntoView({ behavior: "smooth" });
+                }}
+              />
             </section>
 
             <section className="card">
@@ -314,7 +347,7 @@ export default function App() {
                   {clips.map((c) => {
                     const url = URL.createObjectURL(c.blob);
                     return (
-                      <article key={c.index} className="card clip-card">
+                      <article key={c.index} id={`clip-${c.index}`} className="card clip-card">
                         <video src={url} controls playsInline preload="metadata" />
                         <div className="clip-body">
                           <h3>{c.title}</h3>
@@ -329,6 +362,11 @@ export default function App() {
                               <FontAwesomeIcon icon={c.qa.status === "PASS" ? faCheck : faTriangleExclamation} />{" "}
                               QA {c.qa.status}
                             </span>
+                            {c.loudness && (
+                              <span className="meta-pill">
+                                {c.loudness.lufs.toFixed(2)} LUFS · TP {c.loudness.truePeak.toFixed(2)}
+                              </span>
+                            )}
                           </div>
                           <ul className="qa-list">
                             {c.qa.checks.map((q) => (
@@ -349,6 +387,7 @@ export default function App() {
                             >
                               <FontAwesomeIcon icon={faClosedCaptioning} /> SRT
                             </a>
+                            <YouTubeUploadButton clip={c} connected={youtubeConnected} />
                           </div>
                         </div>
                       </article>

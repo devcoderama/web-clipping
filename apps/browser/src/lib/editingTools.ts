@@ -89,6 +89,7 @@ export interface EditingToolsSelection {
   hyperframeTemplateId: string; // "none" = tanpa grafis HyperFrames
   exportPresetId: string;
   captionMode: "segment" | "karaoke";
+  loudnorm: boolean; // true = normalisasi audio klip ke -14 LUFS (two-pass)
 }
 
 export const DEFAULT_EDITING_SELECTION: EditingToolsSelection = {
@@ -96,4 +97,5 @@ export const DEFAULT_EDITING_SELECTION: EditingToolsSelection = {
   hyperframeTemplateId: "lower-third",
   exportPresetId: "tiktok",
   captionMode: "segment",
+  loudnorm: true,
 };

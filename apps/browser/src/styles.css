@@ -413,3 +413,34 @@ pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Heatmap energi lokal (HeatmapStrip.tsx) — strip bar energi per detik
+   + penanda momen. Warna bar oranye, intensitas = energi (inline style). */
+.heatmap-strip { margin-top: 14px; }
+.heatmap-moments { position: relative; height: 22px; margin-bottom: 6px; }
+.heatmap-moment {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-width: 20px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: #f97316;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.heatmap-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 48px;
+}
+.heatmap-bar { flex: 1 1 0; min-width: 2px; border-radius: 2px; cursor: pointer; }
+.heatmap-bar:focus-visible { outline: 2px solid #f97316; outline-offset: 1px; }
+.heatmap-legend { margin: 6px 0 0; font-size: 0.8rem; color: var(--muted, #888); }
