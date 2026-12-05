@@ -16,7 +16,6 @@ import {
 import { EXPORT_PRESETS } from "../lib/exportPresets";
 import { HYPERFRAME_TEMPLATES } from "../lib/hyperframes";
 import { REMOTION_COMPOSITIONS } from "../lib/remotion";
-import YouTubeImport from "./YouTubeImport";
 
 const TOOL_ICONS: Record<string, typeof faScissors> = {
   remotion: faClapperboard,
@@ -49,7 +48,7 @@ export default function EditingTools({ value, onChange }: Props) {
       <h2>
         <FontAwesomeIcon icon={faWandMagicSparkles} /> 2. Editing tools (5)
       </h2>
-      <p className="sub">Lima alat editing dari clip-agent-skills — pilih komposisi, grafis, dan preset export.</p>
+      <p className="sub">Pilih komposisi, grafis, dan preset export.</p>
 
       <div className="tools-grid">
         {EDITING_TOOLS.map((t) => (
@@ -145,13 +144,10 @@ export default function EditingTools({ value, onChange }: Props) {
             />{" "}
             Loudnorm -14 LUFS
           </label>
-          <span className="muted">Normalisasi audio tiap klip ke -14 LUFS (two-pass, video tidak di-encode ulang).</span>
+          <span className="muted">Audio tiap klip ke -14 LUFS.</span>
         </div>
       </div>
 
-      <hr className="divider" />
-
-      <YouTubeImport />
     </section>
   );
 }

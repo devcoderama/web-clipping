@@ -57,11 +57,10 @@ export default function YouTubeImport() {
   return (
     <div className="yt-box">
       <h3>
-        <FontAwesomeIcon icon={faYoutubeBrand} /> 05 · yt-dlp — download referensi (lokal)
+        <FontAwesomeIcon icon={faYoutubeBrand} /> Dari YouTube
       </h3>
       <p className="muted" style={{ margin: "0 0 12px" }}>
-        yt-dlp tidak bisa jalan di browser. Paste URL YouTube, cek videonya, copy perintahnya,
-        jalankan di terminal laptop, lalu drag-drop file hasilnya ke langkah 1.
+        Copy perintahnya, jalankan di laptop, lalu drop file hasilnya ke sini.
       </p>
       <div className="field">
         <label htmlFor="yt-url">URL YouTube</label>
@@ -119,11 +118,14 @@ export default function YouTubeImport() {
           </div>
         </>
       )}
-      <ol>
-        {YTDLP_INSTALL_STEPS.map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ol>
+      <details>
+        <summary>Cara install yt-dlp</summary>
+        <ol>
+          {YTDLP_INSTALL_STEPS.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ol>
+      </details>
     </div>
   );
 }

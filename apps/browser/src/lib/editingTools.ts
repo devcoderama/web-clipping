@@ -30,8 +30,7 @@ export const EDITING_TOOLS: EditingTool[] = [
     status: "browser-partial",
     statusLabel: "Sebagian di browser",
     module: "src/lib/remotion.ts",
-    description:
-      "Komposisi video (title card, lower-third, outro) didefinisikan sebagai data + React/Canvas. Preview + overlay PNG di-render di browser. Render video penuh via Remotion Renderer butuh Node/server — di sini komposisinya dipakai sebagai overlay yang dibakar ffmpeg.wasm.",
+    description: "Title card, lower-third, outro — di-render jadi overlay PNG di browser.",
   },
   {
     id: "hyperframes",
@@ -42,8 +41,7 @@ export const EDITING_TOOLS: EditingTool[] = [
     status: "browser-partial",
     statusLabel: "Sebagian di browser",
     module: "src/lib/hyperframes.ts",
-    description:
-      "Template grafis gerak (HTML/CSS) — title, lower-third, CTA. Di browser, template di-render ke PNG transparan lewat Canvas 2D lalu di-overlay ffmpeg.wasm. Render video HyperFrames penuh (via browser headless) tidak jalan di Vercel static.",
+    description: "Grafis gerak (title, lower-third, CTA) — di-render jadi overlay PNG.",
   },
   {
     id: "ffmpeg",
@@ -54,8 +52,7 @@ export const EDITING_TOOLS: EditingTool[] = [
     status: "browser",
     statusLabel: "Jalan di browser",
     module: "src/lib/ffmpeg.ts + src/lib/exportPresets.ts",
-    description:
-      "ffmpeg.wasm v0.12: potong, crop 9:16, scale, bakar caption, overlay grafis, export H.264/AAC. Preset export (TikTok / Shorts / Reels) ada di exportPresets.ts.",
+    description: "Potong, crop 9:16, bakar caption, export H.264/AAC.",
   },
   {
     id: "whisper",
@@ -66,8 +63,7 @@ export const EDITING_TOOLS: EditingTool[] = [
     status: "browser",
     statusLabel: "Jalan di browser",
     module: "src/lib/whisper.ts + src/lib/subtitles.ts",
-    description:
-      "Transkrip lokal via @huggingface/transformers (tiny/base, di-cache). Caption per segmen (SRT/ASS) atau karaoke word-level (subtitles.ts) — tanpa API, tanpa server.",
+    description: "Transkrip lokal di browser — caption per segmen atau karaoke.",
   },
   {
     id: "yt-dlp",
@@ -78,8 +74,7 @@ export const EDITING_TOOLS: EditingTool[] = [
     status: "local-only",
     statusLabel: "Lokal saja — tidak bisa di browser",
     module: "src/lib/references.ts",
-    description:
-      "yt-dlp butuh Python + akses jaringan ke YouTube — browser tidak bisa menjalankannya (CORS + tidak ada proses server). Di app ini yt-dlp dipakai sebagai generator perintah: paste URL YouTube, copy perintahnya, jalankan di laptop, lalu drag-drop file hasilnya ke app.",
+    description: "Input URL YouTube pindah ke Langkah 1 — perintah download dibuat di sana.",
   },
 ];
 

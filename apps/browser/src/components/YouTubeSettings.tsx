@@ -73,14 +73,12 @@ export default function YouTubeSettings({ onStatusChange }: Props) {
         <FontAwesomeIcon icon={faYoutubeBrand} /> Pengaturan YouTube
       </h2>
       <p className="sub">
-        Upload klip langsung ke YouTube dari browser — tanpa server. Client ID disimpan di
-        browser ini saja, token hanya di memori dan hilang saat tab ditutup.
+        Upload klip ke YouTube dari browser. Client ID di browser ini saja, token hanya di memori.
       </p>
 
       <p className="muted" style={{ marginTop: 0 }}>
-        <strong>Cara dapat Client ID</strong> (panduan lengkap: docs/UPLOAD-YOUTUBE.md) —
-        1. Buat project di Google Cloud, 2. Aktifkan YouTube Data API v3, 3. Buat OAuth Client
-        ID (Web application), 4. Paste Client ID di bawah ini.
+        Buat Client ID di Google Cloud (YouTube Data API v3) → paste di bawah. Panduan:
+        docs/UPLOAD-YOUTUBE.md.
       </p>
 
       <div className="field">

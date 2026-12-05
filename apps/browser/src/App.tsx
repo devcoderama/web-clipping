@@ -22,6 +22,7 @@ import { DEFAULT_EDITING_SELECTION, type EditingToolsSelection } from "./lib/edi
 import { RENDER_LAYOUTS, type RenderLayout } from "./lib/layouts";
 import EditingTools from "./components/EditingTools";
 import HeatmapStrip from "./components/HeatmapStrip";
+import YouTubeImport from "./components/YouTubeImport";
 import YouTubeSettings from "./components/YouTubeSettings";
 import YouTubeUploadButton from "./components/YouTubeUploadButton";
 import type { ClipResult, JobState } from "./lib/types";
@@ -30,7 +31,7 @@ import type { WhisperModelId } from "./lib/whisper";
 const INITIAL_JOB: JobState = {
   status: "idle",
   progress: 0,
-  step: "Pilih file video lokal, lalu klik Proses. Video tidak di-upload ke mana-mana.",
+  step: "Pilih video, lalu klik Proses.",
   log: [],
 };
 
@@ -130,10 +131,7 @@ export default function App() {
           <h2>
             Video panjang jadi <span className="grad">short vertikal</span> — tanpa server.
           </h2>
-          <p>
-            Pilih video dari perangkat lo, Whisper nulis caption-nya, momen terbaik dicari
-            otomatis, terus klip 9:16 siap download. Semua jalan lokal di browser (WASM).
-          </p>
+          <p>Whisper bikin caption, momen terbaik dicari otomatis, klip 9:16 siap download.</p>
           <div className="chips">
             <span className="chip">
               <FontAwesomeIcon icon={faVideo} /> Tanpa upload
@@ -165,10 +163,7 @@ export default function App() {
         {!isolated && (
           <p className="warn">
             <FontAwesomeIcon icon={faTriangleExclamation} />
-            <span>
-              <strong>crossOriginIsolated = false.</strong> ffmpeg.wasm jalan single-thread
-              (lebih lambat). Pastikan header COOP/COEP di vercel.json aktif setelah deploy.
-            </span>
+            <span>Single-thread (lebih lambat) — aktifkan COOP/COEP di vercel.json.</span>
           </p>
         )}
 
@@ -178,7 +173,6 @@ export default function App() {
               <h2>
                 <FontAwesomeIcon icon={faCloudArrowUp} /> 1. Pilih video
               </h2>
-              <p className="sub">File lokal dari perangkat lo — MP4, MOV, atau WebM. Tidak di-upload ke mana-mana.</p>
 
               <div
                 className={`dropzone${dragging ? " dragging" : ""}`}
@@ -203,7 +197,7 @@ export default function App() {
                   <FontAwesomeIcon icon={faFileVideo} />
                 </span>
                 <strong>{file ? "Ganti video" : "Klik atau drag-drop video ke sini"}</strong>
-                <span>MP4 / MOV / WebM · video panjang (&gt;30 mnt) bisa lambat di browser</span>
+                <span>MP4 / MOV / WebM</span>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -235,6 +229,8 @@ export default function App() {
                   <FontAwesomeIcon icon={faClock} /> Durasi: {duration.toFixed(1)} detik.
                 </p>
               )}
+
+              <YouTubeImport />
 
               <div className="field-row">
                 <div className="field">
@@ -279,10 +275,6 @@ export default function App() {
                 <FontAwesomeIcon icon={busy ? faBolt : faCirclePlay} />
                 {busy ? "Lagi proses…" : "Proses di browser"}
               </button>
-              <p className="muted" style={{ marginBottom: 0 }}>
-                Tempel URL YouTube di bagian Editing tools (yt-dlp) buat dapetin perintah
-                download-nya, lalu drag-drop file hasilnya ke sini.
-              </p>
             </section>
 
             <EditingTools value={editing} onChange={setEditing} />
@@ -334,7 +326,6 @@ export default function App() {
               <h2>
                 <FontAwesomeIcon icon={faFilm} /> 4. Klip ({clips.length})
               </h2>
-              <p className="sub">Hasil render 9:16 + caption. Download ke perangkat lo.</p>
               {clips.length === 0 ? (
                 <div className="empty">
                   <div className="empty-icon">
@@ -399,9 +390,6 @@ export default function App() {
           </div>
         </div>
 
-        <p className="footer">
-          web-clipping · video tetap di perangkat lo — tidak di-upload, tidak disimpan di server.
-        </p>
       </main>
     </>
   );
