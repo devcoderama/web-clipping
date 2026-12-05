@@ -1,0 +1,11 @@
+body { font-family: system-ui, sans-serif; margin: 0; background: #0f0f12; color: #f4f4f5; }
+a { color: #a78bfa; }
+#root { max-width: 960px; margin: 0 auto; padding: 24px; }
+input, select, button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #3f3f46; background: #18181b; color: inherit; }
+button { cursor: pointer; background: #7c3aed; border-color: #7c3aed; }
+button:disabled { opacity: 0.5; cursor: default; }
+.card { border: 1px solid #27272a; border-radius: 12px; padding: 16px; margin: 12px 0; background: #18181b; }
+.muted { color: #a1a1aa; }
+.warn { background: #422006; border: 1px solid #854d0e; padding: 12px; border-radius: 8px; }
+pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+progress { height: 12px; }

@@ -1,197 +1,102 @@
-# Arsitektur web-clipping (VPS-only, pemakaian pribadi)
+# Arsitektur web-clipping (Vercel static / WASM — versi aktif)
 
-Dokumen ini rancangan sistemnya. Satu orang, satu VPS, tanpa pembayaran, tanpa LLM berbayar. Web cuma UI tipis — semua logika clipping adalah script di [clip-agent-skills](https://github.com/devcoderama/clip-agent-skills) (v3.0.1), yang dipanggil worker.
+Dokumen ini rancangan sistem yang **aktif**. Satu orang, tanpa VPS, tanpa database, tanpa server. Semua proses jalan di browser (WebAssembly), Vercel cuma menyajikan file statis.
+
+Versi lama (VPS: Next.js + worker Python + SQLite + Docker) masih ada di repo sebagai arsip (`apps/web/`, `apps/worker/`, `docker-compose.yml`, `docs/SETUP-VPS.md`) dan **tidak** dipakai buat deploy ini.
 
 ## 1. Prinsip desain
 
-1. **Web ringan, worker berat, script yang kerja.** Web tidak pernah memanggil FFmpeg/Whisper langsung. Web cuma buat Job + simpan metadata. Worker menjalankan script skill (`find_moments.py`, `clipkit.py`, `qa_check.py`).
-2. **Tanpa LLM, tanpa API berbayar.** Momen dipilih dari sinyal terukur (heatmap, energi audio, transkrip, tawa/teriakan, scene change), bukan dari model chat. Transkrip lokal (faster-whisper).
-3. **Tanpa multi-user / pembayaran.** Satu user. Satu password di `.env`. Tidak ada kredit, langganan, webhook payment, atau registrasi.
-4. **Satu VPS, service sesedikit mungkin.** Cuma `web` + `worker` + `nginx`. Tanpa Postgres, Redis, atau MinIO — DB-nya SQLite (satu file), antrean-nya tabel Job di DB, storage-nya disk lokal.
-5. **Jangan edit skill di repo ini.** Skill hidup di submodule `vendor/clip-agent-skills`. Kalau skill di-update, update submodule-nya. Web/worker cuma memanggil script-nya dengan argumen + `config.yaml`.
-6. **Job bisa gagal dengan aman.** Clipkit bisa `resume` per langkah, log per langkah disimpan, file sementara dibersihkan kalau job gagal. QA FAIL = job tidak dianggap selesai.
+1. **Data tidak pernah naik ke server.** File video dibaca dari `<input type="file">`, diproses di memori/OPFS browser, hasilnya di-download sebagai Blob. Tutup tab = data hilang.
+2. **Vercel = file statis.** Tidak ada Serverless Function, tidak ada API route, tidak ada database. Yang dihitung Vercel cuma bandwidth download kode/model sekali.
+3. **Tanpa LLM, tanpa API berbayar.** Momen dipilih dari aturan terukur (transkrip + energi audio), transkrip dari Whisper lokal di browser.
+4. **Aturan dari skill, kode ditulis ulang.** `clip-agent-skills` v3.0.1 adalah referensi aturan (momen, caption, encoding, QA). Kode Python-nya (`clipkit.py`, `find_moments.py`) tidak bisa jalan di browser — aturannya di-port ke TypeScript di `apps/browser/src/lib/`.
+5. **Satu proses sekali jalan.** Tab browser cuma proses satu video dalam satu waktu. Kalau tab ditutup, proses berhenti — tidak ada resume seperti clipkit di server.
 
 ## 2. Diagram sistem
 
 ```mermaid
 flowchart TB
-    U[Kamu / Browser] -->|HTTPS| N[Nginx :443<br/>reverse proxy]
-    N --> W[Web App<br/>Next.js :3000]
-    W -->|Prisma| DB[(SQLite<br/>/data/web-clipping.db)]
-    W -->|buat Job| WK[Worker<br/>Python pembungkus clipkit]
-    WK -->|panggil script| S[clip-agent-skills<br/>vendor/clip-agent-skills]
-    WK -->|baca/tulis file| D[(Disk lokal /data<br/>video + klip + moments.json)]
-    WK -->|update status| DB
-    U -->|download klip| N
+    U[Kamu / Browser<br/>Chrome desktop] -->|GET HTML/JS/WASM| V[Vercel CDN<br/>static dist/]
+    V -->|model Whisper| H[Hugging Face Hub<br/>onnx-community/whisper-tiny]
+    U -->|File lokal, tidak di-upload| B[Browser: pipeline.ts]
+    B -->|ekstrak audio| F[ffmpeg.wasm<br/>core-mt]
+    B -->|transkrip| W[Whisper Transformers.js<br/>di-cache IndexedDB]
+    B -->|cari momen| M[findMoments.ts<br/>aturan JS]
+    B -->|render + caption| F
+    B -->|QA| Q[qa.ts]
+    B -->|download Blob| D[Laptop kamu<br/>klip .mp4 + .srt]
 ```
 
-Semua service jalan di satu VPS via `docker-compose.yml`, di network Docker yang sama. Yang terekspos ke publik hanya Nginx (80/443) — dan untuk pemakaian pribadi, lebih aman tidak diekspos sama sekali, akses lewat Tailscale / SSH tunnel.
+Tidak ada panah dari browser ke database / worker / storage server.
 
-## 3. Komponen
+## 3. Komponen (apps/browser/)
 
-### 3.1 Web App — `apps/web/` (Next.js 15, TypeScript)
+### 3.1 App — `src/App.tsx` (Vite + React)
 
-- **Halaman:** login (satu password), dashboard, detail video, halaman klip + preview, settings (style default, `config.yaml` ringkas).
-- **API (Route Handlers):**
-  - `POST /api/videos` — buat video dari upload file atau URL YouTube
-  - `POST /api/videos/:id/find-moments` — jalankan `find_moments.py`, hasilkan `moments.json`
-  - `POST /api/videos/:id/clip` — pilih 1–5 momen, enqueue job clipkit
-  - `GET /api/videos/:id` — status + daftar klip + skor + alasan
-  - `GET /api/videos/:id/status` — polling status job
-  - `POST /api/clips/:id/regenerate` — render ulang satu momen via clipkit
-  - `GET /api/clips/:id/download` — download file dari `/data` (cek password dulu)
-- **Tugasnya hanya:** auth single-user, validasi, simpan metadata, buat Job, sajikan status + file hasil. Tidak pernah memanggil FFmpeg.
+- Pilih file, preview video, pilih model Whisper + jumlah klip, tombol “Proses di browser”.
+- Tampilkan status + progress + log, daftar klip + preview + download .mp4/.srt.
+- State hidup di React state saja (`JobState` di `src/lib/types.ts`). Refresh halaman = state hilang, klip yang belum di-download hilang.
 
-### 3.2 Worker — `apps/worker/` (Python 3.12)
+### 3.2 Pipeline — `src/lib/pipeline.ts` (pengganti clipkit.py, di JS)
 
-Pembungkus tipis, bukan mesin clipping baru. Satu worker = satu job dalam satu waktu (concurrency 1 — sesuai `config.yaml` clipkit: RAM ketat, jangan render + Whisper bersamaan).
-
-Worker mengambil Job `QUEUED` dari SQLite (polling tiap 5 detik), lalu menjalankan, berurutan:
-
-| Tahap | Script skill yang dipanggil | Yang dilakukan |
+| Tahap | Yang dilakukan | Tool |
 |---|---|---|
-| 1. Cari momen | `skills/youtube-clipping/scripts/find_moments.py` (+ `yt-dlp --dump-json` buat heatmap) | Heatmap + audio energy + transkrip + laugh/shout + scene change → `moments.json` (5–10 kandidat, skor, alasan, hook, layout) |
-| 2. Download sumber | `skills/clip-production/scripts/fetch_source.sh` (dipanggil clipkit) | yt-dlp, paksa H.264 DASH `bestvideo[height<=1080][vcodec^=avc1]+bestaudio`, pre-roll 10 dtk |
-| 3. Transkrip word-level | `skills/clip-production/scripts/transcribe_words.py` (faster-whisper `small`, 16 kHz, `word_timestamps=True`) | Teks + timestamp per kata, jadi acuan timing caption. `base` cuma buat cari momen, timing-nya bisa meleset ~4,5 dtk — jangan pakai buat caption final |
-| 4. Window + dead-air + hook | `scripts/remove_deadair.py`, `scripts/hook_reorder.py` (via clipkit) | Cold open dari momen terkuat, hapus jeda diam/filler, hook dipindah ke detik 0–3 |
-| 5. Reframe | `skills/clip-production/scripts/reframe.py` | Layout dari `moments.json`: `v3-split`, `vertical-crop`, `blur-bg`, dll. Deteksi wajah YuNet + tracking pembicara |
-| 6. Caption | Caption ASS dari `whisper-subtitles` (PlayRes 1080x1920 eksplisit, font Montserrat ExtraBold) | Caption karaoke, tepi bawah sesuai platform (Shorts-only y1500–1560, cross-post y<=1248) |
-| 7. Render + loudnorm | `clipkit.py` → FFmpeg 8.x + `loudnorm.sh` | Klip 1080x1920, H.264 High, `yuv420p`, AAC 384 kbps, `-movflags +faststart`, loudness -14 LUFS, true peak -1 dBTP |
-| 8. QA gate | `skills/clip-qa-gate/scripts/qa_check.py <klip> --ass caption.ass --moments moments.json` | 20 cek: durasi, resolusi, caption safe zone, loudness, dll. FAIL → perbaiki, jangan tandai DONE |
-| 9. Paket upload | clipkit `upload-package/` | Judul, deskripsi, hashtag, cover — buat posting manual di browser |
-| 10. Bersihkan | — | Hapus file antara kalau `keep_intermediates: false`, update DB `DONE`, simpan log per langkah |
+| 1. Load engine | Load ffmpeg.wasm (core-mt kalau `crossOriginIsolated`, kalau tidak fallback single-thread) | `ffmpeg.ts: loadFFmpeg()` |
+| 2. Ekstrak audio | Tulis file ke MEMFS ffmpeg, ekstrak WAV 16kHz mono | `ffmpeg.ts: extractAudio16k()` |
+| 3. Transkrip | Whisper di browser → segmen + timestamp | `whisper.ts: transcribeAudio()` |
+| 4. Cari momen | Skor segmen (kata emosi, angka/taruhan, energi audio), ambil 3–5 terbaik tanpa tumpang tindih, window 45 dtk | `findMoments.ts` |
+| 5. Render | Per momen: buat SRT → ASS, ffmpeg potong + crop 9:16 + scale 1080x1920 + bakar caption + H.264/AAC | `ffmpeg.ts: renderClip()`, `qa.ts: srtFromSegments(), assFromSrt()` |
+| 6. QA | Durasi 8–180 dtk, caption tidak kosong, file tidak kosong | `qa.ts: qaCheck()` |
+| 7. Download | Blob → `URL.createObjectURL` → link download di App.tsx | — |
 
-Satu perintah clipkit menjalankan tahap 2–9 sekaligus:
-```bash
-python3 vendor/clip-agent-skills/skills/clip-production/scripts/clipkit.py \
-  --moments moments.json --url "https://www.youtube.com/watch?v=XXXX" \
-  --out-dir work/klip-01 --style gaming-hype --platform auto
-# --source file.mp4 = pakai file lokal tanpa download
-# --all = proses semua momen di moments.json berurutan
-# resume: jalankan lagi, clipkit lanjut dari langkah terakhir yang sukses
-```
+### 3.3 Cari momen — tanpa LLM, tanpa heatmap
 
-Aturan worker:
-- Timeout per job 2 jam. Jangan jalankan dua clipkit bersamaan.
-- Simpan log tiap langkah clipkit ke DB (`Job.logs`) biar gampang debug.
-- Kalau satu langkah gagal, laporkan langkah + state-nya, jangan retry di run yang sama (aturan emas skill).
+Aturan di `findMoments.ts` (port dari `find_moments.py`):
+- Kata emosi/punchline: +25, angka/taruhan: +15, pertanyaan: +10, durasi kalimat pas: +5, energi audio >1,5x rata-rata: +10. Skor dasar 40, maks 100.
+- **Yang tidak ada di browser:** heatmap YouTube (butuh yt-dlp), komentar YouTube, scene change (butuh OpenCV), tawa/teriakan terpisah. Itu dicatat di `reason` tiap momen, biar skornya jujur.
 
-### 3.3 Cari momen — tanpa LLM
+### 3.4 Transkrip — Whisper di browser
 
-`find_moments.py` menggabungkan sinyal, bobot default di `config.yaml` (W1, belum dikalibrasi):
-- heatmap 0.30, audio_energy 0.20, transcript 0.20, laugh_shout_burst 0.10, scene_change 0.10, comments 0.10
-- Window target 45 dtk, min 8 dtk, maks 180 dtk, pre-roll 1,5 dtk
-- Tiap kandidat dinilai rubrik 7 kriteria, output `moments.json`:
-```json
-{
-  "video_id": "XXXX",
-  "video_title": "...",
-  "generated_at": "2026-12-05T...",
-  "moments": [
-    {"start": 123.5, "end": 168.0, "score": 87,
-     "alasan": "punchline + tawa penonton + puncak heatmap",
-     "hook": "Kalimat pembuka 1 baris",
-     "layout": "v3-split", "risiko_hak_cipta": "rendah"}
-  ]
-}
-```
-Tidak ada yang menjamin FYP/viral — yang ada sinyal terukur + loop pengukuran (`clip-performance-loop`: catat metrik, analisis mingguan).
+- Model: `tiny` (75 MB, default) atau `base` (150 MB). `small` (~500 MB) sengaja tidak jadi default.
+- `return_timestamps: true`, chunk 30 dtk, stride 5 dtk. Model di-cache di browser setelah download pertama.
+- Timing `tiny`/`base` cukup buat caption per segmen. Caption karaoke word-level adalah TODO v0.3.
 
-### 3.4 Database — SQLite + Prisma
+### 3.5 Storage — tidak ada
 
-Satu file, satu user. Tidak ada tabel User/kredit/billing.
+- Tidak ada database, tidak ada `/data`, tidak ada MinIO/S3.
+- File input: `File` object di memori browser + MEMFS ffmpeg.wasm.
+- File output: `Blob` di memori, di-download lewat link. Tidak disimpan di server, tidak disimpan permanen di browser (kecuali user download manual).
+- Kalau mau simpan project antar sesi, TODO v0.4: OPFS (Origin Private File System) — tetap lokal, tanpa server.
 
-```prisma
-model Video {
-  id          String   @id @default(cuid())
-  title       String
-  sourceType  String   // UPLOAD | YOUTUBE_URL
-  sourceUrl   String?
-  filePath    String?  // /data/videos/<id>/original.mp4
-  durationSec Int?
-  status      VideoStatus @default(UPLOADED) // UPLOADED, FINDING_MOMENTS, QUEUED, PROCESSING, DONE, FAILED
-  momentsPath String?  // /data/videos/<id>/moments.json
-  errorMessage String?
-  clips       Clip[]
-  jobs        Job[]
-  createdAt   DateTime @default(now())
-}
+### 3.6 Auth — tidak ada
 
-model Clip {
-  id         String @id @default(cuid())
-  videoId    String
-  video      Video  @relation(fields: [videoId], references: [id])
-  title      String
-  startSec   Float
-  endSec     Float
-  score      Int    // skor find_moments, 0-100
-  reason     String
-  hook       String
-  layout     String // v3-split | vertical-crop | ...
-  style      String // podcast-clean | gaming-hype | ...
-  clipPath   String // /data/videos/<id>/clips/<clipId>.mp4
-  thumbPath  String?
-  captionPath String? // .ass
-  qaStatus   String // PASS | FAIL | NOT_RUN
-  createdAt  DateTime @default(now())
-}
-
-model Job {
-  id        String    @id @default(cuid())
-  videoId   String
-  video     Video     @relation(fields: [videoId], references: [id])
-  type      String    // find_moments | clipping
-  status    JobStatus @default(QUEUED)
-  progress  Int       @default(0)
-  logs      String?   // log per langkah clipkit (teks/JSON)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-}
-
-enum VideoStatus { UPLOADED FINDING_MOMENTS QUEUED PROCESSING DONE FAILED }
-enum JobStatus   { QUEUED PROCESSING DONE FAILED }
-```
-
-Backup DB = copy file `/data/web-clipping.db` (lihat `SETUP-VPS.md`).
-
-### 3.5 Storage — disk lokal
-
-- Struktur: `/data/videos/<videoId>/original.mp4`, `/data/videos/<videoId>/moments.json`, `/data/videos/<videoId>/clips/<clipId>.mp4`, `.../thumb.jpg`, `.../caption.ass`, `.../upload-package/`
-- Upload: browser upload ke web (maks 2 GB) → web simpan ke `/data`, atau URL YouTube → worker download via yt-dlp ke `/data`.
-- Download klip: web layani file dari `/data` setelah cek password. Tidak ada presigned URL / S3.
-- Retensi pribadi: hapus manual dari dashboard kalau disk menipis. Tidak ada auto-hapus.
-
-### 3.6 Auth — single-user
-
-- Satu password di `.env`: `ADMIN_PASSWORD`. Login → cookie session (httpOnly, 7 hari).
-- Tidak ada registrasi, lupa password = ganti `ADMIN_PASSWORD` di VPS + restart web.
-- Kalau web tidak terekspos ke internet (Tailscale / localhost VPS saja), password ini sudah cukup. Kalau diekspos, wajib HTTPS + password kuat.
+- Tidak ada login, password, atau registrasi. Siapa pun yang punya URL Vercel bisa buka — tapi video mereka tetap di laptop mereka masing-masing, tidak nyangkut di server.
+- Kalau mau dibatasi buat pribadi saja, jangan share URL-nya, atau pasang Vercel Password Protection / login sederhana di depan (bukan di repo ini).
 
 ## 4. Alur end-to-end
 
-1. Login (satu password) → dashboard → Upload file atau tempel URL YouTube.
-2. Klik “Cari momen” → worker jalankan `find_moments.py` → `moments.json` muncul, 5–10 kandidat terurut + skor + alasan.
-3. Pilih 1–5 momen + style → klik “Produksi” → worker jalankan `clipkit.py` (tahap 2–9) → update progress per langkah.
-4. `qa_check.py` jalan → PASS → status `DONE`, klip muncul dengan thumbnail, skor, judul, hook.
-5. Preview klip, ganti judul kalau perlu, Download. Posting manual ke YouTube/TikTok/IG lewat browser, pakai isi `upload-package/`.
+1. Buka URL Vercel → browser download HTML/JS/WASM (+ model Whisper saat pertama dipakai).
+2. Pilih file video lokal → preview di `<video>`.
+3. Klik “Proses di browser” → ekstrak audio → Whisper → cari momen → render per momen → QA.
+4. Klip muncul dengan skor + preview → Download .mp4 + .srt.
+5. Posting manual ke YouTube/TikTok/IG lewat browser.
 
-## 5. Keamanan (pribadi)
+## 5. Keamanan & privasi (pribadi)
 
-- Validasi: tipe file (mp4/mov/webm), ukuran maks 2 GB, durasi maks 2 jam (cek `ffprobe` di worker).
-- Jangan commit `.env` dan `config.yaml` (berisi password + path pribadi).
-- Firewall (UFW): hanya 22, 80, 443. Port 3000 tidak dibuka ke publik — hanya lewat Nginx.
-- Login YouTube/Whop/TikTok selalu dilakukan pemilik di browser resmi. Web ini tidak pernah menyimpan/menebak/mengirim ulang kode login/OTP.
+- Video tidak pernah keluar dari perangkat. Tidak ada upload, tidak ada log server tentang video lo.
+- Jangan commit `.env` (isinya cuma `VITE_WHISPER_MODEL`, tanpa secret — lihat `.env.example`).
+- Model Whisper di-load dari Hugging Face Hub (CDN publik) — itu cuma download model, bukan upload video.
 
 ## 6. Yang sengaja tidak dipakai
 
-- **LLM / OpenAI / Gemini:** momen dipilih script `find_moments.py`, bukan model chat. Tidak ada biaya per video, tidak ada API key AI.
-- **Pembayaran / Midtrans / Stripe / kredit:** pemakaian pribadi, tidak ada yang dijual.
-- **Vercel / serverless:** durasi function terlalu pendek buat FFmpeg/Whisper/clipkit.
-- **Postgres / Redis / MinIO:** overkill buat 1 user — SQLite + tabel Job + disk lokal cukup, dan lebih gampang di-backup.
-- **Kubernetes:** overkill buat 1 VPS dan 1 orang.
+- **VPS / Docker / worker Python / SQLite / Prisma:** itu versi arsip, bukan versi aktif.
+- **LLM / OpenAI / Gemini:** momen dipilih aturan JS, bukan model chat.
+- **Pembayaran / Midtrans / Stripe / kredit:** pemakaian pribadi.
+- **Serverless Function Vercel:** tidak ada — semua proses di browser, function akan timeout dan tidak dibutuhkan.
+- **yt-dlp / URL YouTube:** tidak bisa dari browser (CORS + butuh server).
 
-## 7. Definisi selesai (MVP pribadi)
+## 7. Definisi selesai (MVP browser)
 
-- Video 30 menit (upload / YouTube) → `moments.json` keluar, lalu 3–5 klip 1080x1920 + caption, QA PASS, bisa di-download.
-- Job gagal menampilkan langkah + log yang gagal, bukan halaman blank.
-- Satu VPS bisa di-rebuild dari nol hanya dengan `git pull` + `git submodule update` + `docker compose up -d` + `.env` + `config.yaml`.
+- Video pendek (1–2 menit, file lokal) → 3 klip 1080x1920 + caption, QA PASS, bisa di-download, di Chrome desktop.
+- `crossOriginIsolated === true` setelah deploy Vercel (header COOP/COEP aktif).
+- Build Vercel hijau dari `apps/browser` (Root Directory `apps/browser`, Vite).

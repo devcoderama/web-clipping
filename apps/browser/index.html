@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>web-clipping — potong video di browser</title>
+    <!--
+      Cross-Origin Isolation (COOP/COEP) disetel lewat header di vercel.json.
+      Tanpa itu, SharedArrayBuffer mati dan ffmpeg.wasm multithread tidak jalan.
+      Cek di DevTools: crossOriginIsolated harus true.
+    -->
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,107 +1,63 @@
-# Teknologi yang dipakai (VPS-only, pemakaian pribadi)
+# Teknologi yang dipakai (Vercel static / WASM — versi aktif)
 
-Semua pilihan untuk satu VPS, satu user, tanpa API berbayar. Mesin clipping-nya bukan buatan repo ini — itu [clip-agent-skills](https://github.com/devcoderama/clip-agent-skills) v3.0.1.
+Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VPS) ada di `docs/SETUP-VPS.md` sebagai arsip.
 
 ## Ringkasan
 
 | Lapisan | Pilihan utama | Alternatif | Catatan |
 |---|---|---|---|
-| Bahasa | TypeScript (web) + Python 3.12 (worker) | — | Web = UI tipis, worker = Python karena script skill-nya Python |
-| Web framework | Next.js 15 (App Router) | SvelteKit | Next.js + Prisma SQLite paling gampang buat CRUD + upload |
-| UI | Tailwind CSS + shadcn/ui + Lucide | — | Ringan |
-| API | Next.js Route Handlers | — | Tidak perlu backend terpisah |
-| ORM / DB | Prisma + SQLite (satu file) | Postgres | Pribadi: SQLite cukup, backup = copy file |
-| Antrean | Tabel `Job` di SQLite, worker polling 5 dtk | Redis + BullMQ | Tanpa Redis — 1 user, 1 job sekali jalan |
-| Worker | Python 3.12, pembungkus `clipkit.py` | Node + subprocess | Python: panggil script skill langsung, tanpa jembatan bahasa |
-| Mesin clipping | `clip-agent-skills` (submodule `vendor/`) | — | Lihat `docs/CLIP-AGENT-SKILLS.md` |
-| Cari momen | `find_moments.py` (heatmap + 5 sinyal) | LLM | Tanpa LLM — skor dari sinyal terukur, bobot di `config.yaml` |
-| Transkrip | faster-whisper lokal, model `small`, word-level | Whisper API | Lokal gratis; `base` cuma buat cari momen, timing meleset ~4,5 dtk |
-| Video | FFmpeg 8.x + yt-dlp | — | Render, reframe, caption ASS, loudnorm |
-| Caption | ASS karaoke (PlayRes 1080x1920, Montserrat ExtraBold) | SRT biasa | ASS = timing per kata + style, sesuai skill `whisper-subtitles` |
-| Storage | Disk lokal VPS (`/data`) | MinIO / R2 | Pribadi — tidak perlu S3 |
-| Auth | Single-user password (`ADMIN_PASSWORD` di `.env`) | Auth.js / OAuth | Tanpa registrasi/OAuth/email |
-| Pembayaran | **Tidak ada** | — | — |
-| AI berbayar | **Tidak ada** (tanpa OpenAI/Gemini) | — | — |
-| Reverse proxy | Nginx + Certbot (Let's Encrypt) | Caddy | Nginx: familiar |
-| Container | Docker + Docker Compose v2 | — | Service: `web`, `worker`, `nginx` |
-| OS VPS | Ubuntu 24.04 LTS | Debian 12 | LTS |
-| Monitoring | Docker logs | Uptime Kuma | Logs cukup buat 1 user |
+| App | Vite 6 + React 19 + TypeScript (SPA statis) | Next.js static export | Vite: paling simpel buat WASM, tanpa server |
+| Build / deploy | Vercel, Root Directory `apps/browser`, Output `dist` | GitHub Pages / Netlify | Vercel: header COOP/COEP gampang di `vercel.json` |
+| Video di browser | ffmpeg.wasm v0.12 (`@ffmpeg/ffmpeg`, core-mt) | FFmpeg native (VPS) | Core di-load dari CDN jsDelivr, bukan dibundle |
+| Transkrip di browser | Whisper via `@huggingface/transformers` | faster-whisper (VPS) | Model `tiny`/`base` dari Hugging Face Hub, di-cache |
+| Cari momen | Aturan JS (`findMoments.ts`) | `find_moments.py` (VPS) | Tanpa LLM, tanpa heatmap |
+| Caption | SRT → ASS (PlayRes 1080x1920) | SRT biasa | Preset sama dengan skill `whisper-subtitles` |
+| Storage / DB | **Tidak ada** (Blob + OPFS saja) | SQLite (VPS arsip) | Tutup tab = data hilang |
+| Auth | **Tidak ada** | Single password (VPS arsip) | Jangan share URL kalau mau privat |
+| Pembayaran / AI berbayar | **Tidak ada** | — | — |
+| Header wajib | COOP `same-origin` + COEP `require-corp` di `vercel.json` | — | Syarat `SharedArrayBuffer` |
 
 ## Detail per teknologi
 
-### clip-agent-skills — yang dipakai web ini
-Repo: https://github.com/devcoderama/clip-agent-skills — v3.0.1, main `fdc071d`, MIT.
-Skill yang dipakai langsung oleh worker:
-- `youtube-clipping` v2.1.0 — `find_moments.py`, heatmap `[teruji]`, rubrik 7 kriteria, output `moments.json`
-- `clip-production` v2.2.1 — `clipkit.py` (orkestrator), `fetch_source.sh`, `transcribe_words.py`, `remove_deadair.py`, `hook_reorder.py`, `reframe.py`
-- `whisper-subtitles` v3.0.1 — transkripsi word-level + subtitle ASS, faster-whisper
-- `ffmpeg-cut-export` v3.0.1 — cookbook FFmpeg, encode H.264 + AAC, loudnorm EBU R128
-- `clip-qa-gate` v0.2.1 — `qa_check.py` (20 cek) + contact sheet + rubrik
-- `editing-advanced` v2.1.0 — 16 teknik + preset style (`podcast-clean`, `gaming-hype`, `fakta-listicle`, `musik-perform`, `storytelling`)
-- `yt-dlp-download` v3.0.1 — download sumber + audio 16 kHz
+### Vite + React (apps/browser/)
+- SPA statis, `npm run build` → `dist/`. Tidak ada API route, tidak ada SSR.
+- State di React state saja. File video di `File` object + MEMFS ffmpeg.wasm.
+- Env: cuma `VITE_WHISPER_MODEL=tiny|base` (lihat `.env.example`). Tanpa secret.
 
-Yang **tidak** dipakai web ini (tetap ada di skill repo, tapi bukan alur web):
-- `whop-clip-ship` (campaign berbayar), `fyp-strategy` (dipakai manual kalau mau), `clip-performance-loop` (catat metrik manual), `remotion-shorts` (shorts narasi, butuh Remotion + TTS).
+### ffmpeg.wasm v0.12
+- API: `new FFmpeg()`, `load({coreURL, wasmURL})`, `writeFile`, `exec`, `readFile`.
+- Core multithread: `@ffmpeg/core-mt` — butuh `crossOriginIsolated === true`.
+- Core di-load dari `https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.10/dist/esm` (dan fallback `@ffmpeg/core` single-thread).
+- Perintah inti (di `ffmpeg.ts`): ekstrak audio `-ac 1 -ar 16000`, render `-vf crop=ih*9/16:ih,scale=1080:1920,ass=caption.ass -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -movflags +faststart`.
 
-### Next.js 15 + TypeScript (web)
-- App Router, Server Components buat dashboard, Route Handlers buat API.
-- Upload lewat web (maks 2 GB) → simpan ke `/data`. Tidak ada presigned URL.
-- Env web: `ADMIN_PASSWORD`, `DATABASE_URL=file:/data/web-clipping.db`, `DATA_DIR=/data`.
+### Whisper di browser (@huggingface/transformers)
+- `pipeline("automatic-speech-recognition", "onnx-community/whisper-tiny")`, `return_timestamps: true`, chunk 30 dtk.
+- Model di-download sekali, di-cache di browser. `tiny` 75 MB, `base` 150 MB.
+- `small` (~500 MB) tidak jadi default — terlalu besar buat load pertama di Vercel/browser.
 
-### Worker Python (pembungkus clipkit)
-- Bukan mesin baru. Tugasnya: ambil Job dari SQLite → jalankan perintah skill dengan argumen yang benar → parse log/progress → update DB → panggil `qa_check.py`.
-- Contoh perintah yang dijalankan worker (persis dari skill):
-```bash
-# 1. Cari momen
-python3 vendor/clip-agent-skills/skills/youtube-clipping/scripts/find_moments.py \
-  --url "https://www.youtube.com/watch?v=XXXX" --config config.yaml
+### findMoments (port JS dari find_moments.py)
+- Sinyal browser: transkrip (kata emosi, angka/taruhan, pertanyaan) + energi audio (RMS per detik dari WAV).
+- Sinyal yang hilang di browser: heatmap, komentar, scene change — dicatat di `reason`.
+- Window target 45 dtk, maks 5 momen, tanpa tumpang tindih.
 
-# 2. Produksi (satu perintah, semua langkah)
-python3 vendor/clip-agent-skills/skills/clip-production/scripts/clipkit.py \
-  --moments moments.json --url "https://www.youtube.com/watch?v=XXXX" \
-  --out-dir work/klip-01 --style gaming-hype --platform auto
-# --source file.mp4 untuk file lokal, --all untuk semua momen
+### clip-agent-skills — peran di versi browser
+Repo: https://github.com/devcoderama/clip-agent-skills — v3.0.1, MIT.
+- **Referensi aturan saja**, bukan kode yang dijalankan. Aturan momen, caption ASS, encoding (CRF 18, AAC 384 kbps, -14 LUFS target), dan QA diambil dari skill `youtube-clipping`, `clip-production`, `whisper-subtitles`, `ffmpeg-cut-export`, `clip-qa-gate`, `editing-advanced`.
+- Kode Python skill tidak jalan di browser. Kalau mau alur VPS lengkap (heatmap, v3-split, loudnorm, upload-package), lihat versi arsip di `apps/worker/`.
 
-# 3. QA gate
-python3 vendor/clip-agent-skills/skills/clip-qa-gate/scripts/qa_check.py \
-  klip_final.mp4 --ass caption.ass --moments moments.json --platform auto
-```
-- Concurrency di `config.yaml`: `pipeline.concurrency: 1` — HARUS 1, RAM ketat.
-
-### faster-whisper — model yang dipakai
-- `small` = timing final / subtitle akurat.
-- `base` = cari momen saja (cepat). Jangan tentukan window final dari timing `base`.
-- `tiny` = uji cepat saja.
-- Input audio: resample 16 kHz mono, decode via modul `wave` (bukan PyAV — PyAV rusak menurut skill).
-
-### FFmpeg 8.x — perintah inti (dari skill)
-- Ekstrak audio: `ffmpeg -ss <start> -t <dur> -i <input> -ac 1 -ar 16000 <out.wav>`
-- Download sumber: yt-dlp dulu, FFmpeg tidak bisa langsung buka URL Google Video. Format: `-f "bestvideo[height<=1080][vcodec^=avc1]+bestaudio"`, jangan `--concurrent-fragments`.
-- Render klip: 1080x1920, H.264 High, `yuv420p`, AAC 384 kbps, `-movflags +faststart`, loudnorm -14 LUFS, true peak -1 dBTP.
-
-### Config — `config.yaml`
-Disalin dari `vendor/clip-agent-skills/config.example.yaml`, jangan di-commit. Isinya: path kerja, `whisper_model: small`, `layout_default: v3-split`, `preroll_seconds: 10.0`, encoding CRF 18, bobot `find_moments`, preset caption (PlayRes 1080x1920, bottom edge Shorts-only y1500–1560 / cross-post y<=1248), QA (`min_duration: 8.0`, `loudness_target: -14.0`).
-
-### SQLite + Prisma
-- Satu file `/data/web-clipping.db`. Migrasi `prisma migrate deploy` saat web start.
-- Backup: copy file DB + folder `/data/videos` (lihat `SETUP-VPS.md`).
-
-### Nginx
-- Satu-satunya service yang expose 80/443. Routing `/` → web `:3000`.
-- `client_max_body_size 2g` — karena upload video lewat web (bukan presigned URL).
-
-### Docker Compose — service yang jalan
-`web`, `worker`, `nginx`. Lihat `docker-compose.yml` di root repo. Tidak ada `postgres`, `redis`, `minio`.
+### Vercel
+- Project Root Directory: `apps/browser`. Framework: Vite. Build: `npm run build`. Output: `dist`.
+- `vercel.json` di `apps/browser/`: header COOP/COEP untuk semua path, cache immutable buat `/assets/*`.
+- Tidak ada Serverless Function, tidak ada Environment Variable secret.
 
 ## Yang tidak dipakai (dan kenapa)
-- **LLM / OpenAI / Gemini:** momen dipilih `find_moments.py` (sinyal terukur). Tidak ada biaya, tidak ada API key AI.
-- **Pembayaran / Midtrans / Stripe / kredit:** pemakaian pribadi.
-- **Vercel / serverless:** timeout pendek, tidak bisa jalanin clipkit lama.
-- **Postgres / Redis / MinIO:** overkill buat 1 user — SQLite + disk lokal cukup.
-- **Kubernetes / GPU wajib:** tidak. CPU cukup buat MVP pribadi.
+- **VPS / Docker / Next.js server / Prisma / SQLite:** versi arsip, bukan versi aktif.
+- **LLM / OpenAI / Gemini:** momen dipilih aturan JS.
+- **Pembayaran:** pemakaian pribadi.
+- **yt-dlp / URL YouTube:** tidak bisa dari browser.
+- **GPU:** tidak ada — semua CPU browser.
 
-## Versi yang dipakai (pin di Dockerfile / Compose)
-- Node.js 22 LTS (web)
-- Python 3.12 (worker + skill)
-- FFmpeg 8.1.2, yt-dlp 2026.11.23, faster-whisper (lihat `config.example.yaml` di skill repo)
-- Ubuntu 24.04 LTS
+## Versi yang dipakai
+- Vite 6, React 19, TypeScript 5.7
+- @ffmpeg/ffmpeg 0.12.15, @ffmpeg/core-mt 0.12.10, @huggingface/transformers 3.x
+- Node.js 22 (buat build di Vercel saja, bukan runtime)
