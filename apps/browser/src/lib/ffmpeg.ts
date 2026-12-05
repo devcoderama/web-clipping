@@ -11,6 +11,7 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
 import { cropScaleFilter, getExportPreset, type ExportPreset } from "./exportPresets";
+import { layoutBaseChain, type FacecamGeometry, type RenderLayout, type SplitCropExprs } from "./layouts";
 
 export interface RenderOverlay {
   /** Nama file PNG di FS virtual ffmpeg (mis. "overlay-remotion.png"). */
@@ -72,10 +73,14 @@ export async function extractAudio16k(
 }
 
 /** Potong + reframe 9:16 + bakar caption ASS + overlay grafis, satu perintah.
- *  - Tanpa overlay: filter -vf biasa (jalur lama, sudah teruji).
+ *  - Tanpa overlay + layout "center-crop": filter -vf biasa (jalur lama, sudah teruji).
+ *  - Tanpa overlay + layout "split-dua"/"facecam-v3": filter_complex dari
+ *    layoutBaseChain(), lalu bakar caption ASS bila ada.
  *  - Dengan overlay (Remotion / HyperFrames, PNG transparan 1080x1920):
- *    filter_complex dengan enable='between(t,from,to)' per overlay.
- *  - Preset export mengatur scale/CRF/bitrate audio (default: tiktok). */
+ *    filter_complex dari layoutBaseChain() -> overlay per PNG -> ass caption.
+ *  - Preset export mengatur scale/CRF/bitrate audio (default: tiktok).
+ *  - Layout "facecam-v3" tanpa facecam jatuh ke split-dua (di layoutBaseChain),
+ *    tidak pernah throw. */
 export async function renderClip(
   ff: FFmpeg,
   opts: {
@@ -86,24 +91,58 @@ export async function renderClip(
     outputName: string;
     preset?: ExportPreset;
     overlays?: RenderOverlay[];
+    /** Layout render (lihat lib/layouts.ts). Default: "center-crop" (perilaku lama). */
+    layout?: RenderLayout;
+    /** Rect panel facecam (frame sumber) — dipakai layout "facecam-v3". Null = fallback split-dua. */
+    facecam?: FacecamGeometry | null;
+    /** Ekspresi crop-x per panel — dipakai layout "split-dua". Null = kiri "0", kanan "iw/2". */
+    cropExprs?: SplitCropExprs | null;
   },
 ): Promise<void> {
   const { inputName, start, end, captionAssName, outputName } = opts;
   const preset = opts.preset ?? getExportPreset("tiktok");
   const overlays = (opts.overlays ?? []).filter((o) => o.to > o.from);
   const duration = Math.max(1, end - start);
+  const layout = opts.layout ?? "center-crop";
 
   if (overlays.length === 0) {
-    // Jalur lama: crop tengah ke 9:16, scale preset, bakar caption ASS.
-    const filters = [
-      cropScaleFilter(preset),
-      ...(captionAssName ? [`ass=${captionAssName}`] : []),
-    ].join(",");
+    if (layout === "center-crop") {
+      // Jalur lama: crop tengah ke 9:16, scale preset, bakar caption ASS.
+      const filters = [
+        cropScaleFilter(preset),
+        ...(captionAssName ? [`ass=${captionAssName}`] : []),
+      ].join(",");
+      await ff.exec([
+        "-ss", String(start),
+        "-t", String(duration),
+        "-i", inputName,
+        "-vf", filters,
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", String(preset.crf),
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac",
+        "-b:a", preset.audioBitrate,
+        "-movflags", "+faststart",
+        "-y", outputName,
+      ]);
+      return;
+    }
+    // Jalur layout tanpa overlay: filter_complex dari layoutBaseChain,
+    // lalu bakar caption ASS bila ada ([base]ass=...[v]).
+    let chain = layoutBaseChain(layout, preset, opts.facecam ?? null, opts.cropExprs ?? null);
+    let videoOut = "base";
+    if (captionAssName) {
+      chain += `;[base]ass=${captionAssName}[v]`;
+      videoOut = "v";
+    }
     await ff.exec([
       "-ss", String(start),
       "-t", String(duration),
       "-i", inputName,
-      "-vf", filters,
+      "-filter_complex", chain,
+      "-map", `[${videoOut}]`,
+      "-map", "0:a",
       "-c:v", "libx264",
       "-preset", "veryfast",
       "-crf", String(preset.crf),
@@ -116,9 +155,9 @@ export async function renderClip(
     return;
   }
 
-  // Jalur overlay: [0:v] crop+scale -> overlay per PNG -> ass caption.
+  // Jalur overlay: layoutBaseChain() ganti crop+scale lama -> overlay per PNG -> ass caption.
   // Input 0 = video, input 1..n = PNG overlay (full-frame transparan).
-  let chain = `[0:v]${cropScaleFilter(preset)}[base]`;
+  let chain = layoutBaseChain(layout, preset, opts.facecam ?? null, opts.cropExprs ?? null);
   let last = "base";
   overlays.forEach((o, i) => {
     const out = `v${i + 1}`;
