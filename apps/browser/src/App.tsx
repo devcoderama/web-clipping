@@ -1,4 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faBolt,
+  faCheck,
+  faCirclePlay,
+  faClock,
+  faClosedCaptioning,
+  faCloudArrowUp,
+  faDownload,
+  faFileVideo,
+  faFilm,
+  faScissors,
+  faStar,
+  faTriangleExclamation,
+  faVideo,
+  faWandMagicSparkles,
+} from "@fortawesome/free-solid-svg-icons";
 import { isCrossOriginIsolated } from "./lib/ffmpeg";
 import { runPipeline } from "./lib/pipeline";
 import { DEFAULT_EDITING_SELECTION, type EditingToolsSelection } from "./lib/editingTools";
@@ -13,6 +30,13 @@ const INITIAL_JOB: JobState = {
   log: [],
 };
 
+const STEPS = [
+  { icon: faCloudArrowUp, label: "Pilih video" },
+  { icon: faWandMagicSparkles, label: "Editing tools" },
+  { icon: faBolt, label: "Proses" },
+  { icon: faFilm, label: "Klip" },
+];
+
 export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [model, setModel] = useState<WhisperModelId>("tiny");
@@ -22,7 +46,9 @@ export default function App() {
   const [clips, setClips] = useState<ClipResult[]>([]);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!file) return;
@@ -58,91 +84,286 @@ export default function App() {
     }
   }
 
+  function pickFile(f: File | undefined | null) {
+    if (f) setFile(f);
+  }
+
   const isolated = isCrossOriginIsolated();
   const busy = job.status !== "idle" && job.status !== "done" && job.status !== "failed";
+  const activeStep = clips.length > 0 ? 3 : job.status === "idle" ? (file ? 1 : 0) : 2;
 
   return (
-    <div>
-      <h1>web-clipping</h1>
-      <p className="muted">
-        Potong video jadi short vertikal, langsung di browser (WASM).
-        Video tidak di-upload, tidak disimpan di server, tidak ada database.
-      </p>
-      {!isolated && (
-        <p className="warn">
-          Peringatan: crossOriginIsolated = false. ffmpeg.wasm jalan single-thread (lebih lambat).
-          Pastikan header COOP/COEP di vercel.json aktif setelah deploy.
-        </p>
-      )}
-
-      <div className="card">
-        <h2>1. Pilih video (file lokal)</h2>
-        <input
-          type="file"
-          accept="video/mp4,video/quicktime,video/webm"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-        />
-        {videoUrl && (
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            controls
-            style={{ width: "100%", marginTop: 12 }}
-            onLoadedMetadata={() => setDuration(videoRef.current?.duration ?? 0)}
-          />
+    <>
+      <header className="app-header">
+        <div className="logo">
+          <span className="logo-mark">
+            <FontAwesomeIcon icon={faScissors} />
+          </span>
+          <h1>
+            web-clipping
+            <small>Potong video jadi short, langsung di browser</small>
+          </h1>
+        </div>
+        <div className="header-spacer" />
+        {isolated ? (
+          <span className="pill ok">
+            <span className="dot" />
+            <FontAwesomeIcon icon={faBolt} /> <span className="pill-label">Multithread</span>
+          </span>
+        ) : (
+          <span className="pill warn">
+            <FontAwesomeIcon icon={faTriangleExclamation} />{" "}
+            <span className="pill-label">Single-thread</span>
+          </span>
         )}
-        {duration > 0 && <p className="muted">Durasi: {duration.toFixed(1)} detik. Video panjang (&gt;30 mnt) bisa lambat / berat di browser.</p>}
-        <p>
-          <label>Model Whisper (di browser):{" "}
-            <select value={model} onChange={(e) => setModel(e.target.value as WhisperModelId)}>
-              <option value="tiny">tiny — 75 MB, cepat</option>
-              <option value="base">base — 150 MB, lebih akurat</option>
-            </select>
-          </label>{" "}
-          <label>Jumlah klip:{" "}
-            <select value={maxMoments} onChange={(e) => setMaxMoments(Number(e.target.value))}>
-              <option value={3}>3</option>
-              <option value={5}>5</option>
-            </select>
-          </label>
-        </p>
-        <button onClick={onProcess} disabled={!file || busy}>
-          {busy ? "Lagi proses…" : "Proses di browser"}
-        </button>
-        <p className="muted">URL YouTube tidak didukung di versi browser — download videonya dulu ke laptop, baru drag-drop ke sini.</p>
-      </div>
+      </header>
 
-      <EditingTools value={editing} onChange={setEditing} />
+      <main>
+        <section className="hero">
+          <h2>
+            Video panjang jadi <span className="grad">short vertikal</span> — tanpa server.
+          </h2>
+          <p>
+            Pilih video dari perangkat lo, Whisper nulis caption-nya, momen terbaik dicari
+            otomatis, terus klip 9:16 siap download. Semua jalan lokal di browser (WASM).
+          </p>
+          <div className="chips">
+            <span className="chip">
+              <FontAwesomeIcon icon={faVideo} /> Tanpa upload
+            </span>
+            <span className="chip">
+              <FontAwesomeIcon icon={faClosedCaptioning} /> Auto-caption
+            </span>
+            <span className="chip">
+              <FontAwesomeIcon icon={faFilm} /> 9:16 · 1080×1920
+            </span>
+            <span className="chip">
+              <FontAwesomeIcon icon={faCheck} /> Gratis · tanpa akun
+            </span>
+          </div>
+        </section>
 
-      <div className="card">
-        <h2>3. Status</h2>
-        <p>{job.step}</p>
-        <progress value={job.progress} max={100} style={{ width: "100%" }} />
-        <details>
-          <summary>Log ({job.log.length})</summary>
-          <pre>{job.log.join("\n")}</pre>
-        </details>
-      </div>
+        <ol className="steps">
+          {STEPS.map((s, i) => (
+            <li key={s.label} className={i === activeStep ? "active" : i < activeStep ? "done" : ""}>
+              <span className="step-num">
+                {i < activeStep ? <FontAwesomeIcon icon={faCheck} /> : i + 1}
+              </span>
+              <FontAwesomeIcon icon={s.icon} />
+              <span>{s.label}</span>
+            </li>
+          ))}
+        </ol>
 
-      <div className="card">
-        <h2>4. Klip ({clips.length})</h2>
-        {clips.map((c) => {
-          const url = URL.createObjectURL(c.blob);
-          return (
-            <div key={c.index} className="card">
-              <strong>{c.title}</strong>
-              <p className="muted">{c.start.toFixed(1)}s–{c.end.toFixed(1)}s · skor {c.score} · QA {c.qa.status}</p>
-              <video src={url} controls style={{ width: "100%", maxWidth: 360 }} />
-              <p>
-                <a href={url} download={c.fileName}>Download {c.fileName}</a>{" "}
-                <a href={URL.createObjectURL(new Blob([c.captionSrt], { type: "text/plain" }))} download={c.fileName.replace(".mp4", ".srt")}>Download SRT</a>
+        {!isolated && (
+          <p className="warn">
+            <FontAwesomeIcon icon={faTriangleExclamation} />
+            <span>
+              <strong>crossOriginIsolated = false.</strong> ffmpeg.wasm jalan single-thread
+              (lebih lambat). Pastikan header COOP/COEP di vercel.json aktif setelah deploy.
+            </span>
+          </p>
+        )}
+
+        <div className="workspace">
+          <div className="col">
+            <section className="card">
+              <h2>
+                <FontAwesomeIcon icon={faCloudArrowUp} /> 1. Pilih video
+              </h2>
+              <p className="sub">File lokal dari perangkat lo — MP4, MOV, atau WebM. Tidak di-upload ke mana-mana.</p>
+
+              <div
+                className={`dropzone${dragging ? " dragging" : ""}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click();
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  pickFile(e.dataTransfer.files?.[0]);
+                }}
+              >
+                <span className="dz-icon">
+                  <FontAwesomeIcon icon={faFileVideo} />
+                </span>
+                <strong>{file ? "Ganti video" : "Klik atau drag-drop video ke sini"}</strong>
+                <span>MP4 / MOV / WebM · video panjang (&gt;30 mnt) bisa lambat di browser</span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm"
+                  onChange={(e) => pickFile(e.target.files?.[0])}
+                />
+              </div>
+
+              {file && (
+                <p className="file-name">
+                  <FontAwesomeIcon icon={faCheck} /> {file.name} ·{" "}
+                  {(file.size / 1_000_000).toFixed(1)} MB
+                </p>
+              )}
+
+              {videoUrl && (
+                <video
+                  ref={videoRef}
+                  src={videoUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="video-preview"
+                  onLoadedMetadata={() => setDuration(videoRef.current?.duration ?? 0)}
+                />
+              )}
+              {duration > 0 && (
+                <p className="muted">
+                  <FontAwesomeIcon icon={faClock} /> Durasi: {duration.toFixed(1)} detik.
+                </p>
+              )}
+
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="whisper-model">Model Whisper (di browser)</label>
+                  <select
+                    id="whisper-model"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value as WhisperModelId)}
+                  >
+                    <option value="tiny">tiny — 75 MB, cepat</option>
+                    <option value="base">base — 150 MB, lebih akurat</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="max-moments">Jumlah klip</label>
+                  <select
+                    id="max-moments"
+                    value={maxMoments}
+                    onChange={(e) => setMaxMoments(Number(e.target.value))}
+                  >
+                    <option value={3}>3 klip</option>
+                    <option value={5}>5 klip</option>
+                  </select>
+                </div>
+              </div>
+
+              <button className="btn btn-primary" onClick={onProcess} disabled={!file || busy}>
+                <FontAwesomeIcon icon={busy ? faBolt : faCirclePlay} />
+                {busy ? "Lagi proses…" : "Proses di browser"}
+              </button>
+              <p className="muted" style={{ marginBottom: 0 }}>
+                URL YouTube tidak didukung di versi browser — download videonya dulu ke laptop,
+                baru drag-drop ke sini.
               </p>
-              <ul>{c.qa.checks.map((q) => <li key={q.name}>{q.ok ? "✓" : "✗"} {q.name} — {q.detail}</li>)}</ul>
-            </div>
-          );
-        })}
-        {clips.length === 0 && <p className="muted">Belum ada klip.</p>}
-      </div>
-    </div>
+            </section>
+
+            <EditingTools value={editing} onChange={setEditing} />
+          </div>
+
+          <div className="col col-right">
+            <section className="card">
+              <h2>
+                <FontAwesomeIcon icon={faBolt} /> 3. Status
+              </h2>
+              <div className="progress-wrap">
+                <div className="progress-row">
+                  <strong>{job.status === "done" ? "Selesai" : job.status === "failed" ? "Gagal" : "Proses"}</strong>
+                  <span>{Math.round(job.progress)}%</span>
+                </div>
+                <div
+                  className="progress-track"
+                  role="progressbar"
+                  aria-valuenow={Math.round(job.progress)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div className="progress-fill" style={{ width: `${job.progress}%` }} />
+                </div>
+              </div>
+              <p className="status-line">
+                <FontAwesomeIcon icon={job.status === "failed" ? faTriangleExclamation : faClock} />
+                <span>{job.step}</span>
+              </p>
+              <details>
+                <summary>Log ({job.log.length})</summary>
+                <pre>{job.log.join("\n")}</pre>
+              </details>
+            </section>
+
+            <section className="card">
+              <h2>
+                <FontAwesomeIcon icon={faFilm} /> 4. Klip ({clips.length})
+              </h2>
+              <p className="sub">Hasil render 9:16 + caption. Download ke perangkat lo.</p>
+              {clips.length === 0 ? (
+                <div className="empty">
+                  <div className="empty-icon">
+                    <FontAwesomeIcon icon={faFilm} />
+                  </div>
+                  <p>Belum ada klip. Pilih video lalu klik Proses.</p>
+                </div>
+              ) : (
+                <div className="clips-grid">
+                  {clips.map((c) => {
+                    const url = URL.createObjectURL(c.blob);
+                    return (
+                      <article key={c.index} className="card clip-card">
+                        <video src={url} controls playsInline preload="metadata" />
+                        <div className="clip-body">
+                          <h3>{c.title}</h3>
+                          <div className="clip-meta">
+                            <span className="meta-pill">
+                              <FontAwesomeIcon icon={faClock} /> {c.start.toFixed(1)}s–{c.end.toFixed(1)}s
+                            </span>
+                            <span className="meta-pill">
+                              <FontAwesomeIcon icon={faStar} /> Skor {c.score}
+                            </span>
+                            <span className={`meta-pill ${c.qa.status === "PASS" ? "qa-pass" : "qa-fail"}`}>
+                              <FontAwesomeIcon icon={c.qa.status === "PASS" ? faCheck : faTriangleExclamation} />{" "}
+                              QA {c.qa.status}
+                            </span>
+                          </div>
+                          <ul className="qa-list">
+                            {c.qa.checks.map((q) => (
+                              <li key={q.name} className={q.ok ? "ok" : "bad"}>
+                                <FontAwesomeIcon icon={q.ok ? faCheck : faTriangleExclamation} />{" "}
+                                {q.name} — {q.detail}
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="clip-actions">
+                            <a className="btn btn-primary" href={url} download={c.fileName}>
+                              <FontAwesomeIcon icon={faDownload} /> Download MP4
+                            </a>
+                            <a
+                              className="btn btn-ghost"
+                              href={URL.createObjectURL(new Blob([c.captionSrt], { type: "text/plain" }))}
+                              download={c.fileName.replace(".mp4", ".srt")}
+                            >
+                              <FontAwesomeIcon icon={faClosedCaptioning} /> SRT
+                            </a>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+
+        <p className="footer">
+          web-clipping · video tetap di perangkat lo — tidak di-upload, tidak disimpan di server.
+        </p>
+      </main>
+    </>
   );
 }
