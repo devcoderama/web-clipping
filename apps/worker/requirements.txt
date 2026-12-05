@@ -1,6 +1,0 @@
-# apps/worker — Python 3.12, stdlib saja untuk antrean/DB (sqlite3).
-# faster-whisper dipakai oleh script skill (transcribe_words.py),
-# BUKAN oleh worker.py langsung — jadi tidak perlu diimpor di sini.
-# Instalasi faster-whisper + yt-dlp + ffmpeg ada di Dockerfile worker.
-faster-whisper==1.0.3
-yt-dlp>=2024.1.1
