@@ -10,6 +10,16 @@
 // supaya deployment Vercel tetap kecil.
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
+import { cropScaleFilter, getExportPreset, type ExportPreset } from "./exportPresets";
+
+export interface RenderOverlay {
+  /** Nama file PNG di FS virtual ffmpeg (mis. "overlay-remotion.png"). */
+  name: string;
+  /** Detik mulai tampil (relatif ke awal klip). */
+  from: number;
+  /** Detik selesai tampil. */
+  to: number;
+}
 
 const CORE_MT_URL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.10/dist/esm";
 const CORE_URL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm";
@@ -61,7 +71,11 @@ export async function extractAudio16k(
   return outputName;
 }
 
-/** Potong + reframe 9:16 + bakar caption ASS + loudnorm, satu perintah. */
+/** Potong + reframe 9:16 + bakar caption ASS + overlay grafis, satu perintah.
+ *  - Tanpa overlay: filter -vf biasa (jalur lama, sudah teruji).
+ *  - Dengan overlay (Remotion / HyperFrames, PNG transparan 1080x1920):
+ *    filter_complex dengan enable='between(t,from,to)' per overlay.
+ *  - Preset export mengatur scale/CRF/bitrate audio (default: tiktok). */
 export async function renderClip(
   ff: FFmpeg,
   opts: {
@@ -70,29 +84,65 @@ export async function renderClip(
     end: number;
     captionAssName?: string;
     outputName: string;
+    preset?: ExportPreset;
+    overlays?: RenderOverlay[];
   },
 ): Promise<void> {
   const { inputName, start, end, captionAssName, outputName } = opts;
+  const preset = opts.preset ?? getExportPreset("tiktok");
+  const overlays = (opts.overlays ?? []).filter((o) => o.to > o.from);
   const duration = Math.max(1, end - start);
-  // Crop tengah ke 9:16, scale 1080x1920. Layout v3-split / facecam
-  // (dari clip-agent-skills) belum diimplementasikan di skeleton ini —
-  // itu butuh deteksi wajah di browser (lihat TODO di pipeline.ts).
-  const filters = [
-    "crop=ih*9/16:ih",
-    "scale=1080:1920",
-    ...(captionAssName ? [`ass=${captionAssName}`] : []),
-  ].join(",");
+
+  if (overlays.length === 0) {
+    // Jalur lama: crop tengah ke 9:16, scale preset, bakar caption ASS.
+    const filters = [
+      cropScaleFilter(preset),
+      ...(captionAssName ? [`ass=${captionAssName}`] : []),
+    ].join(",");
+    await ff.exec([
+      "-ss", String(start),
+      "-t", String(duration),
+      "-i", inputName,
+      "-vf", filters,
+      "-c:v", "libx264",
+      "-preset", "veryfast",
+      "-crf", String(preset.crf),
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac",
+      "-b:a", preset.audioBitrate,
+      "-movflags", "+faststart",
+      "-y", outputName,
+    ]);
+    return;
+  }
+
+  // Jalur overlay: [0:v] crop+scale -> overlay per PNG -> ass caption.
+  // Input 0 = video, input 1..n = PNG overlay (full-frame transparan).
+  let chain = `[0:v]${cropScaleFilter(preset)}[base]`;
+  let last = "base";
+  overlays.forEach((o, i) => {
+    const out = `v${i + 1}`;
+    chain += `;[${last}][${i + 1}:v]overlay=0:0:enable='between(t,${o.from},${o.to})'[${out}]`;
+    last = out;
+  });
+  if (captionAssName) {
+    chain += `;[${last}]ass=${captionAssName}[v]`;
+    last = "v";
+  }
   await ff.exec([
     "-ss", String(start),
     "-t", String(duration),
     "-i", inputName,
-    "-vf", filters,
+    ...overlays.flatMap((o) => ["-i", o.name]),
+    "-filter_complex", chain,
+    "-map", `[${last}]`,
+    "-map", "0:a",
     "-c:v", "libx264",
     "-preset", "veryfast",
-    "-crf", "18",
+    "-crf", String(preset.crf),
     "-pix_fmt", "yuv420p",
     "-c:a", "aac",
-    "-b:a", "192k",
+    "-b:a", preset.audioBitrate,
     "-movflags", "+faststart",
     "-y", outputName,
   ]);

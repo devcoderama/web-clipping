@@ -5,7 +5,7 @@
 // Model default: whisper-tiny (75 MB, cepat, cukup buat cari momen).
 // whisper-base (150 MB) lebih akurat. whisper-small (~500 MB) JANGAN
 // dibundle / di-load default — terlalu besar buat Vercel + browser.
-// Pilih model di UI; default tiny, sesuai VITE_WHISPER_MODEL di .env.example.
+// Pilih model di UI; default tiny (state awal di App.tsx).
 import { pipeline, type AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
 
 export type WhisperModelId = "tiny" | "base";
@@ -24,12 +24,13 @@ export async function loadWhisper(
 ): Promise<AutomaticSpeechRecognitionPipeline> {
   if (transcriber && loadedModel === model) return transcriber;
   onProgress(0, `Download model Whisper ${model} (sekali, lalu di-cache)…`);
+  // progress_callback didukung runtime tapi tipenya tidak lengkap di
+  // @huggingface/transformers v3 — cast ke any supaya tsc lolos.
   transcriber = (await pipeline("automatic-speech-recognition", MODEL_IDS[model], {
-    // @ts-expect-error progress_callback memang didukung runtime, belum ada di tipe.
     progress_callback: (p: { status: string; progress?: number; file?: string }) => {
       if (typeof p.progress === "number") onProgress(Math.round(p.progress), p.file ?? p.status);
     },
-  })) as AutomaticSpeechRecognitionPipeline;
+  } as any)) as unknown as AutomaticSpeechRecognitionPipeline;
   loadedModel = model;
   onProgress(100, `Model Whisper ${model} siap`);
   return transcriber;
@@ -49,7 +50,9 @@ export async function transcribeAudio(
   const pipe = await loadWhisper(model, onProgress);
   // return_timestamps: "word" memberi timestamp per kata (buat caption karaoke).
   // Kalau word-level terlalu berat di laptop, ganti ke true (per segmen).
-  const out = (await pipe(await audio.arrayBuffer(), {
+  // ArrayBuffer WAV 16kHz: runtime Transformers.js mendekode WAV-nya,
+  // tapi tipenya di v3 hanya menerima Float32Array/URL — cast ke any.
+  const out = (await pipe((await audio.arrayBuffer()) as any, {
     return_timestamps: true,
     chunk_length_s: 30,
     stride_length_s: 5,

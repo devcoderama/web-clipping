@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isCrossOriginIsolated } from "./lib/ffmpeg";
 import { runPipeline } from "./lib/pipeline";
-import type { ClipResult, JobState, WhisperModelId } from "./lib/types";
+import { DEFAULT_EDITING_SELECTION, type EditingToolsSelection } from "./lib/editingTools";
+import EditingTools from "./components/EditingTools";
+import type { ClipResult, JobState } from "./lib/types";
+import type { WhisperModelId } from "./lib/whisper";
 
 const INITIAL_JOB: JobState = {
   status: "idle",
@@ -14,6 +17,7 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [model, setModel] = useState<WhisperModelId>("tiny");
   const [maxMoments, setMaxMoments] = useState(3);
+  const [editing, setEditing] = useState<EditingToolsSelection>(DEFAULT_EDITING_SELECTION);
   const [job, setJob] = useState<JobState>(INITIAL_JOB);
   const [clips, setClips] = useState<ClipResult[]>([]);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -44,6 +48,7 @@ export default function App() {
         file,
         model,
         maxMoments,
+        editing,
         onState: patchJob,
       });
       setClips(results);
@@ -107,8 +112,10 @@ export default function App() {
         <p className="muted">URL YouTube tidak didukung di versi browser — download videonya dulu ke laptop, baru drag-drop ke sini.</p>
       </div>
 
+      <EditingTools value={editing} onChange={setEditing} />
+
       <div className="card">
-        <h2>2. Status</h2>
+        <h2>3. Status</h2>
         <p>{job.step}</p>
         <progress value={job.progress} max={100} style={{ width: "100%" }} />
         <details>
@@ -118,7 +125,7 @@ export default function App() {
       </div>
 
       <div className="card">
-        <h2>3. Klip ({clips.length})</h2>
+        <h2>4. Klip ({clips.length})</h2>
         {clips.map((c) => {
           const url = URL.createObjectURL(c.blob);
           return (

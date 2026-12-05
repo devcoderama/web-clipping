@@ -2,7 +2,7 @@
 
 Dokumen ini rancangan sistem yang **aktif**. Satu orang, tanpa VPS, tanpa database, tanpa server. Semua proses jalan di browser (WebAssembly), Vercel cuma menyajikan file statis.
 
-Versi lama (VPS: Next.js + worker Python + SQLite + Docker) masih ada di repo sebagai arsip (`apps/web/`, `apps/worker/`, `docker-compose.yml`, `docs/SETUP-VPS.md`) dan **tidak** dipakai buat deploy ini.
+Versi lama (VPS: Next.js + worker Python + SQLite + Docker) sudah **dihapus dari repo** 2026-12-05 biar fokus ke Vercel — kodenya masih bisa diambil dari riwayat git kalau suatu saat mau balik.
 
 ## 1. Prinsip desain
 

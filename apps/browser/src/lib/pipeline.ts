@@ -5,20 +5,30 @@
 // TODO yang sengaja belum ada di skeleton ini (lihat docs):
 //  - Layout v3-split / facecam (butuh deteksi wajah di browser, mis. MediaPipe)
 //  - Loudnorm -14 LUFS pass kedua + ukur loudness
-//  - Caption karaoke word-level (saat ini caption per segmen)
 //  - Reframe mengikuti pembicara (tracking)
-import { extractAudio16k, loadFFmpeg, readOutputFile, renderClip, writeInputFile } from "./ffmpeg";
+// Sudah ada (5 editing tools, lihat docs/EDITING-TOOLS.md):
+//  - Caption karaoke word-level (subtitles.ts, timestamp kata diinterpolasi)
+//  - Overlay grafis Remotion + HyperFrames (render PNG via Canvas, overlay ffmpeg)
+//  - Preset export FFmpeg (exportPresets.ts) + generator perintah yt-dlp (references.ts)
+import { extractAudio16k, loadFFmpeg, readOutputFile, renderClip, writeInputFile, type RenderOverlay } from "./ffmpeg";
 import { assFromSrt, qaCheck, srtFromSegments } from "./qa";
 import { energyFromWav, findMoments } from "./findMoments";
 import { transcribeAudio, type WhisperModelId } from "./whisper";
+import { getExportPreset } from "./exportPresets";
+import { karaokeAssFromSegments } from "./subtitles";
+import { getRemotionComposition, renderRemotionOverlayPng } from "./remotion";
+import { getHyperframeTemplate, renderHyperframeOverlayPng } from "./hyperframes";
+import type { EditingToolsSelection } from "./editingTools";
 import type { ClipResult, JobState, Moment, TranscriptSegment } from "./types";
 
 export interface PipelineOptions {
   file: File;
   model: WhisperModelId;
-  style: string;
+  style?: string;
   maxMoments: number;
   onState: (s: Partial<JobState>) => void;
+  /** Pilihan 5 editing tools dari UI (opsional — default: tanpa overlay, caption segmen, preset tiktok). */
+  editing?: EditingToolsSelection;
 }
 
 function log(onState: PipelineOptions["onState"], line: string) {
@@ -56,6 +66,8 @@ export async function runPipeline(opts: PipelineOptions): Promise<ClipResult[]> 
   if (moments.length === 0) throw new Error("Tidak ada momen yang ditemukan dari transkrip.");
 
   const results: ClipResult[] = [];
+  const editing = opts.editing;
+  const preset = getExportPreset(editing?.exportPresetId ?? "tiktok");
   for (let i = 0; i < moments.length; i++) {
     const m = moments[i];
     onState({
@@ -64,10 +76,42 @@ export async function runPipeline(opts: PipelineOptions): Promise<ClipResult[]> 
       step: `Render klip ${i + 1}/${moments.length} (${m.start.toFixed(1)}s–${m.end.toFixed(1)}s)…`,
     });
     const srt = srtFromSegments(segments, m.start, m.end);
-    const ass = assFromSrt(srt);
+    // Caption: per segmen (biasa) atau karaoke word-level (subtitles.ts).
+    const ass =
+      editing?.captionMode === "karaoke"
+        ? karaokeAssFromSegments(segments, m.start, m.end)
+        : assFromSrt(srt);
     await ff.writeFile("caption.ass", ass);
     const outName = `clip-${i + 1}.mp4`;
-    await renderClip(ff, { inputName, start: m.start, end: m.end, captionAssName: "caption.ass", outputName: outName });
+
+    // Overlay grafis (Remotion + HyperFrames): render PNG transparan
+    // lewat Canvas, tulis ke FS ffmpeg, overlay di renderClip().
+    const overlays: RenderOverlay[] = [];
+    const clipDur = m.end - m.start;
+    if (editing && editing.remotionCompositionId !== "none") {
+      const comp = getRemotionComposition(editing.remotionCompositionId);
+      const png = await renderRemotionOverlayPng(comp.id, m.hook || `Klip ${i + 1}`);
+      await ff.writeFile("overlay-remotion.png", new Uint8Array(await png.arrayBuffer()));
+      const isOutro = comp.id === "outro-cta";
+      overlays.push({
+        name: "overlay-remotion.png",
+        from: isOutro ? Math.max(0, clipDur - comp.durationSec) : 0,
+        to: isOutro ? clipDur : comp.durationSec,
+      });
+    }
+    if (editing && editing.hyperframeTemplateId !== "none") {
+      const tpl = getHyperframeTemplate(editing.hyperframeTemplateId);
+      const png = await renderHyperframeOverlayPng(tpl.id, m.hook || `Klip ${i + 1}`);
+      await ff.writeFile("overlay-hyperframe.png", new Uint8Array(await png.arrayBuffer()));
+      const isEnd = tpl.id === "subscribe-cta";
+      overlays.push({
+        name: "overlay-hyperframe.png",
+        from: isEnd ? Math.max(0, clipDur - 3) : tpl.fromSec,
+        to: isEnd ? clipDur : tpl.toSec,
+      });
+    }
+
+    await renderClip(ff, { inputName, start: m.start, end: m.end, captionAssName: "caption.ass", outputName: outName, preset, overlays });
     const data = await readOutputFile(ff, outName);
     const blob = new Blob([data.buffer as ArrayBuffer], { type: "video/mp4" });
 

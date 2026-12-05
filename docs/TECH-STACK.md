@@ -1,6 +1,6 @@
 # Teknologi yang dipakai (Vercel static / WASM — versi aktif)
 
-Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VPS) ada di `docs/SETUP-VPS.md` sebagai arsip.
+Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VPS) sudah dihapus dari repo 2026-12-05 — kodenya masih ada di riwayat git.
 
 ## Ringkasan
 
@@ -43,7 +43,7 @@ Semua pilihan untuk satu orang, tanpa server, tanpa API berbayar. Versi lama (VP
 ### clip-agent-skills — peran di versi browser
 Repo: https://github.com/devcoderama/clip-agent-skills — v3.0.1, MIT.
 - **Referensi aturan saja**, bukan kode yang dijalankan. Aturan momen, caption ASS, encoding (CRF 18, AAC 384 kbps, -14 LUFS target), dan QA diambil dari skill `youtube-clipping`, `clip-production`, `whisper-subtitles`, `ffmpeg-cut-export`, `clip-qa-gate`, `editing-advanced`.
-- Kode Python skill tidak jalan di browser. Kalau mau alur VPS lengkap (heatmap, v3-split, loudnorm, upload-package), lihat versi arsip di `apps/worker/`.
+- Kode Python skill tidak jalan di browser. Alur VPS lengkap (heatmap, v3-split, loudnorm, upload-package) sudah dihapus dari repo — kodenya masih ada di riwayat git.
 
 ### Vercel
 - Project Root Directory: `apps/browser`. Framework: Vite. Build: `npm run build`. Output: `dist`.
